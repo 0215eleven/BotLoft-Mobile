@@ -876,7 +876,9 @@ public final class BotLoftStore {
         harkDirectCredentials = credentials
         harkDirectAuthExpired = false
         harkDirectStatusError = nil
-        KeychainStore.saveHarkDirectCredentials(credentials)
+        if !KeychainStore.saveHarkDirectCredentials(credentials) {
+            harkDirectStatusError = String(localized: "Credentials.KeychainSaveFailed", defaultValue: "Signed in, but the sign-in could not be saved to the Keychain. You may need to sign in again after restarting the app.")
+        }
         ensureNativeHarkBotIfNeeded(credentials: credentials)
     }
 
@@ -1436,7 +1438,9 @@ public final class BotLoftStore {
         geminiWebDirectCredentials = credentials
         geminiWebDirectAuthExpired = false
         geminiWebDirectStatusError = nil
-        KeychainStore.saveGeminiWebDirectCredentials(credentials)
+        if !KeychainStore.saveGeminiWebDirectCredentials(credentials) {
+            geminiWebDirectStatusError = String(localized: "Credentials.KeychainSaveFailed", defaultValue: "Signed in, but the sign-in could not be saved to the Keychain. You may need to sign in again after restarting the app.")
+        }
         ensureNativeGeminiWebBotIfNeeded(credentials: credentials)
         startGeminiWebKeepalive()
         Task {

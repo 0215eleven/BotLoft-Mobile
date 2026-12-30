@@ -119,8 +119,9 @@ public enum KeychainStore {
         delete(forKey: legacyDirectHermesKey)
     }
 
-    public static func saveHarkDirectCredentials(_ credentials: HarkDirectCredentials) {
-        save(credentials, forKey: harkDirectCredentialsKey)
+    @discardableResult
+    public static func saveHarkDirectCredentials(_ credentials: HarkDirectCredentials) -> Bool {
+        return save(credentials, forKey: harkDirectCredentialsKey)
     }
 
     public static func loadHarkDirectCredentials() -> HarkDirectCredentials? {
@@ -131,8 +132,9 @@ public enum KeychainStore {
         delete(forKey: harkDirectCredentialsKey)
     }
 
-    public static func saveGeminiWebDirectCredentials(_ credentials: GeminiWebDirectCredentials) {
-        save(credentials, forKey: geminiWebDirectCredentialsKey)
+    @discardableResult
+    public static func saveGeminiWebDirectCredentials(_ credentials: GeminiWebDirectCredentials) -> Bool {
+        return save(credentials, forKey: geminiWebDirectCredentialsKey)
     }
 
     public static func loadGeminiWebDirectCredentials() -> GeminiWebDirectCredentials? {
@@ -148,8 +150,9 @@ public enum KeychainStore {
         delete(forKey: legacyGeminiOAuthCredentialsKey)
     }
 
-    public static func saveDotDirectCredentials(_ credentials: DotDirectCredentials) {
-        save(credentials, forKey: dotDirectCredentialsKey)
+    @discardableResult
+    public static func saveDotDirectCredentials(_ credentials: DotDirectCredentials) -> Bool {
+        return save(credentials, forKey: dotDirectCredentialsKey)
     }
 
     public static func loadDotDirectCredentials() -> DotDirectCredentials? {
@@ -160,8 +163,9 @@ public enum KeychainStore {
         delete(forKey: dotDirectCredentialsKey)
     }
 
-    public static func saveMuseDirectCredentials(_ credentials: MuseDirectCredentials) {
-        save(credentials, forKey: museDirectCredentialsKey)
+    @discardableResult
+    public static func saveMuseDirectCredentials(_ credentials: MuseDirectCredentials) -> Bool {
+        return save(credentials, forKey: museDirectCredentialsKey)
     }
 
     public static func loadMuseDirectCredentials() -> MuseDirectCredentials? {

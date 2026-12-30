@@ -198,13 +198,15 @@ actor WorkspaceDiskStore {
 
         let rooms = snapshot.rooms ?? []
         var roomIdsWithMessages = Set<String>()
-        for room in rooms where !room.messages.isEmpty {
+        for room in rooms {
+            let messages = Self.messagesToPersist(for: room)
+            guard !messages.isEmpty else { continue }
             roomIdsWithMessages.insert(room.id)
-            if savedRoomMessages[room.id] == room.messages { continue }
+            if savedRoomMessages[room.id] == messages { continue }
             let key = Self.fileKey(for: room.id)
-            let file = RoomFile(roomId: room.id, messages: room.messages)
+            let file = RoomFile(roomId: room.id, messages: messages)
             if write(file, to: roomsDirectory.appendingPathComponent(key + ".json")) {
-                savedRoomMessages[room.id] = room.messages
+                savedRoomMessages[room.id] = messages
                 stats.roomsWritten += 1
             }
         }
@@ -251,6 +253,18 @@ actor WorkspaceDiskStore {
     }
 
     // MARK: - Helpers
+
+    /// A reply still streaming when the app is suspended lives only in `liveReply`, which the
+    /// index strips. Keep its text on disk as a failed message so a relaunch shows what arrived
+    /// instead of losing it; a finished reply with the same id replaces it on the next save.
+    static func messagesToPersist(for room: SyncedRoom) -> [SyncedRoomMessage] {
+        guard var live = room.liveReply,
+              !live.text.isEmpty,
+              !room.messages.contains(where: { $0.id == live.id }) else { return room.messages }
+        live.delivery = "failed"
+        live.error = String(localized: "Room.Reply.Interrupted", defaultValue: "Reply was interrupted. Part of it may be missing.")
+        return room.messages + [live]
+    }
 
     private func write<Value: Encodable>(_ value: Value, to url: URL) -> Bool {
         guard let data = try? JSONEncoder().encode(value) else { return false }
