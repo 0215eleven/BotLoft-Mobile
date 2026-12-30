@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import UIKit
 import UserNotifications
 
 /// Shown to the user when a room cannot be created.
@@ -875,7 +876,9 @@ public final class BotLoftStore {
         harkDirectCredentials = credentials
         harkDirectAuthExpired = false
         harkDirectStatusError = nil
-        KeychainStore.saveHarkDirectCredentials(credentials)
+        if !KeychainStore.saveHarkDirectCredentials(credentials) {
+            harkDirectStatusError = String(localized: "Credentials.KeychainSaveFailed", defaultValue: "Signed in, but the sign-in could not be saved to the Keychain. You may need to sign in again after restarting the app.")
+        }
         ensureNativeHarkBotIfNeeded(credentials: credentials)
     }
 
@@ -1435,7 +1438,9 @@ public final class BotLoftStore {
         geminiWebDirectCredentials = credentials
         geminiWebDirectAuthExpired = false
         geminiWebDirectStatusError = nil
-        KeychainStore.saveGeminiWebDirectCredentials(credentials)
+        if !KeychainStore.saveGeminiWebDirectCredentials(credentials) {
+            geminiWebDirectStatusError = String(localized: "Credentials.KeychainSaveFailed", defaultValue: "Signed in, but the sign-in could not be saved to the Keychain. You may need to sign in again after restarting the app.")
+        }
         ensureNativeGeminiWebBotIfNeeded(credentials: credentials)
         startGeminiWebKeepalive()
         Task {
@@ -4173,9 +4178,18 @@ public final class BotLoftStore {
     }
 
     /// Flushes any pending debounced workspace cache write immediately on a background utility task.
+    /// Called when the app goes to the background: folds in pending stream text and writes it out
+    /// under a background task so iOS does not suspend the app halfway through the save.
     public func flushCacheToDisk() {
         flushPendingDeltas()
-        scheduleCacheSave(immediate: true)
+        if roomPartialFlushTask != nil || !pendingRoomMessagePartials.isEmpty || !pendingRoomLiveReplies.isEmpty {
+            roomPartialFlushTask?.cancel()
+            flushRoomPartials()
+        }
+        guard isWorkspaceLoaded else { return }
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        writeWorkspaceToDisk(underBackgroundTask: true)
     }
 
     private func saveCacheToDisk() {
@@ -4200,13 +4214,15 @@ public final class BotLoftStore {
     }
 
     /// Hands the current snapshot to the disk store, which writes only the conversations that changed.
-    private func writeWorkspaceToDisk() {
+    private func writeWorkspaceToDisk(underBackgroundTask: Bool = false) {
         cacheSaveRevision &+= 1
         let revision = cacheSaveRevision
         let payload = snapshot.withoutLocalRelayMessages
         let store = diskStore
-        Task.detached(priority: .utility) {
+        let backgroundTask = underBackgroundTask ? BackgroundTaskGuard.begin(name: "BotLoft.saveWorkspace") : nil
+        Task.detached(priority: underBackgroundTask ? .userInitiated : .utility) {
             await store.save(payload, revision: revision)
+            await backgroundTask?.end()
         }
     }
 
@@ -4266,5 +4282,40 @@ public enum BotNameOverrides {
     /// Display name for contexts without store access (UIKit cells, accessibility labels).
     public static func displayName(for bot: SyncedBot) -> String {
         load()[bot.id] ?? bot.name
+    }
+}
+
+/// Keeps the app alive for a short save after it moves to the background.
+/// `end()` is safe to call more than once and from any context.
+final class BackgroundTaskGuard: @unchecked Sendable {
+    private let lock = NSLock()
+    private var identifier: UIBackgroundTaskIdentifier = .invalid
+
+    @MainActor
+    static func begin(name: String) -> BackgroundTaskGuard {
+        let guardObject = BackgroundTaskGuard()
+        let id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak guardObject] in
+            // Time ran out: hand the task back before iOS kills the app.
+            MainActor.assumeIsolated { guardObject?.finish() }
+        }
+        guardObject.lock.lock()
+        guardObject.identifier = id
+        guardObject.lock.unlock()
+        return guardObject
+    }
+
+    func end() async {
+        await MainActor.run { self.finish() }
+    }
+
+    @MainActor
+    private func finish() {
+        lock.lock()
+        let id = identifier
+        identifier = .invalid
+        lock.unlock()
+        if id != .invalid {
+            UIApplication.shared.endBackgroundTask(id)
+        }
     }
 }

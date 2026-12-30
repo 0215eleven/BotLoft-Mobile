@@ -138,6 +138,31 @@ final class WorkspaceDiskStoreTests: XCTestCase {
         XCTAssertNil(WorkspaceDiskStore.storedMedia(reference: largeDataURL, conversationId: "bot_a", in: storeDirectory))
     }
 
+    func testStreamingRoomReplySurvivesRelaunchAsInterrupted() async throws {
+        var snapshot = makeSnapshot()
+        snapshot.rooms?[0].liveReply = SyncedRoomMessage(id: "live1", author: "A", authorBotId: "bot_a", text: "half of an ans", createdAt: 5)
+        let writer = WorkspaceDiskStore(directory: storeDirectory)
+        await writer.save(snapshot)
+
+        let reader = WorkspaceDiskStore(directory: storeDirectory)
+        let loadedSnapshot = await reader.load()
+        let loaded = try XCTUnwrap(loadedSnapshot)
+        let messages = try XCTUnwrap(loaded.rooms?.first?.messages)
+        XCTAssertEqual(messages.map(\.id), ["r1", "live1"])
+        XCTAssertEqual(messages.last?.text, "half of an ans")
+        XCTAssertEqual(messages.last?.delivery, "failed")
+        XCTAssertNil(loaded.rooms?.first?.liveReply)
+
+        // Once the finished reply lands with the same id, it replaces the interrupted copy.
+        snapshot.rooms?[0].liveReply = nil
+        snapshot.rooms?[0].messages.append(SyncedRoomMessage(id: "live1", author: "A", authorBotId: "bot_a", text: "half of an answer, done", createdAt: 5, final: true))
+        await writer.save(snapshot)
+        let reloadedSnapshot = await WorkspaceDiskStore(directory: storeDirectory).load()
+        let reloaded = try XCTUnwrap(reloadedSnapshot)
+        XCTAssertEqual(reloaded.rooms?.first?.messages.last?.text, "half of an answer, done")
+        XCTAssertNil(reloaded.rooms?.first?.messages.last?.delivery)
+    }
+
     func testSecondSaveWritesOnlyTheConversationThatChanged() async {
         var snapshot = makeSnapshot()
         let store = WorkspaceDiskStore(directory: storeDirectory)

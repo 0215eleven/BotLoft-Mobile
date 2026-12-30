@@ -1,5 +1,8 @@
 import Foundation
 import Security
+import os
+
+private let keychainLog = Logger(subsystem: "BotLoft", category: "Keychain")
 
 /// Hardware-backed iOS Keychain storage for on-device sign-ins.
 public enum KeychainStore {
@@ -21,25 +24,43 @@ public enum KeychainStore {
         return dir.appendingPathComponent("\(account).json")
     }
 
-    public static func save<T: Encodable>(_ value: T, forKey account: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
+    /// Saves a value, updating the existing item first so a failed write never deletes the old credentials.
+    @discardableResult
+    public static func save<T: Encodable>(_ value: T, forKey account: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else {
+            keychainLog.error("Keychain save skipped: encode failed for \(account, privacy: .public)")
+            return false
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account
         ]
-        SecItemDelete(query as CFDictionary)
-        var addQuery = query
-        addQuery[kSecValueData as String] = data
-        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(addQuery as CFDictionary, nil)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var addQuery = query
+            addQuery.merge(attributes) { _, new in new }
+            status = SecItemAdd(addQuery as CFDictionary, nil)
+        }
         #if targetEnvironment(simulator)
         if status == errSecMissingEntitlement {
-            try? data.write(to: simulatorFallbackUrl(forKey: account), options: [.atomic, .completeFileProtection])
+            do {
+                try data.write(to: simulatorFallbackUrl(forKey: account), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                return true
+            } catch {
+                return false
+            }
         }
-        #else
-        _ = status
         #endif
+        if status != errSecSuccess {
+            keychainLog.error("Keychain save failed for \(account, privacy: .public): OSStatus \(status)")
+            return false
+        }
+        return true
     }
 
     private static func loadData(forKey account: String, service serviceName: String) -> (OSStatus, Data?) {
@@ -98,8 +119,9 @@ public enum KeychainStore {
         delete(forKey: legacyDirectHermesKey)
     }
 
-    public static func saveHarkDirectCredentials(_ credentials: HarkDirectCredentials) {
-        save(credentials, forKey: harkDirectCredentialsKey)
+    @discardableResult
+    public static func saveHarkDirectCredentials(_ credentials: HarkDirectCredentials) -> Bool {
+        return save(credentials, forKey: harkDirectCredentialsKey)
     }
 
     public static func loadHarkDirectCredentials() -> HarkDirectCredentials? {
@@ -110,8 +132,9 @@ public enum KeychainStore {
         delete(forKey: harkDirectCredentialsKey)
     }
 
-    public static func saveGeminiWebDirectCredentials(_ credentials: GeminiWebDirectCredentials) {
-        save(credentials, forKey: geminiWebDirectCredentialsKey)
+    @discardableResult
+    public static func saveGeminiWebDirectCredentials(_ credentials: GeminiWebDirectCredentials) -> Bool {
+        return save(credentials, forKey: geminiWebDirectCredentialsKey)
     }
 
     public static func loadGeminiWebDirectCredentials() -> GeminiWebDirectCredentials? {
@@ -127,8 +150,9 @@ public enum KeychainStore {
         delete(forKey: legacyGeminiOAuthCredentialsKey)
     }
 
-    public static func saveDotDirectCredentials(_ credentials: DotDirectCredentials) {
-        save(credentials, forKey: dotDirectCredentialsKey)
+    @discardableResult
+    public static func saveDotDirectCredentials(_ credentials: DotDirectCredentials) -> Bool {
+        return save(credentials, forKey: dotDirectCredentialsKey)
     }
 
     public static func loadDotDirectCredentials() -> DotDirectCredentials? {
@@ -139,8 +163,9 @@ public enum KeychainStore {
         delete(forKey: dotDirectCredentialsKey)
     }
 
-    public static func saveMuseDirectCredentials(_ credentials: MuseDirectCredentials) {
-        save(credentials, forKey: museDirectCredentialsKey)
+    @discardableResult
+    public static func saveMuseDirectCredentials(_ credentials: MuseDirectCredentials) -> Bool {
+        return save(credentials, forKey: museDirectCredentialsKey)
     }
 
     public static func loadMuseDirectCredentials() -> MuseDirectCredentials? {
