@@ -49,10 +49,8 @@ public actor GeminiWebFrameLog {
     public func record(event: GeminiWebBatchexecuteEvent, answerLength: Int = 0) {
         let summary: String
         switch event {
-        case .rpc(let id, _, let statusCode):
-            let safeId = id.count <= 16 && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
-                ? id : "redacted"
-            summary = "wrb.fr rpc=\(safeId) answer_chars=\(answerLength) code=\(statusCode.map { String($0) } ?? "none")"
+        case .rpc(_, _, let statusCode):
+            summary = "wrb.fr answer_chars=\(answerLength) code=\(statusCode.map { String($0) } ?? "none")"
         case .error(let code, _, _):
             summary = "wrb.fr error_code=\(code)"
         }

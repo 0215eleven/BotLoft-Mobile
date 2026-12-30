@@ -239,7 +239,7 @@ final class GeminiWebDirectTests: XCTestCase {
         await GeminiWebFrameLog.shared.recordRequest(promptCharacters: 50, requestBytes: 200,
                                                        hasConversation: true, hasResponse: false, hasCandidate: false)
         let exported = await GeminiWebFrameLog.shared.export()
-        XCTAssertTrue(exported.contains("rpc=redacted answer_chars=9 code=1050"))
+        XCTAssertTrue(exported.contains("wrb.fr answer_chars=9 code=1050"))
         XCTAssertTrue(exported.contains("prompt_chars=50 f_req_bytes=200 c=true r=false rc=false"))
         XCTAssertFalse(exported.contains("private-token"))
         XCTAssertFalse(exported.contains("secret@example.com"))
