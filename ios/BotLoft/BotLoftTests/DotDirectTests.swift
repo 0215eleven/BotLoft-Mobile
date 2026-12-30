@@ -284,6 +284,13 @@ final class DotDirectTests: XCTestCase {
         XCTAssertEqual(reply?.state, .completed)
         XCTAssertNil(DotDirectProtocol.readNativeTurn(from: raw, threadId: "wrong", turnId: "mine"))
         XCTAssertNil(DotDirectProtocol.readNativeTurn(from: raw, threadId: "thread", turnId: "unknown"))
+        let empty = Self.jsonObject("""
+        {"thread":{"id":"thread","turns":[{"id":"mine","status":"completed","items":[]}]}}
+        """)
+        let unreadable = DotDirectProtocol.readNativeTurn(from: empty, threadId: "thread", turnId: "mine")
+        XCTAssertEqual(unreadable?.state, .completed)
+        XCTAssertFalse(unreadable?.done ?? true)
+        XCTAssertTrue(reply?.done ?? false)
     }
 
     func testThreadHandshakeRequiresServerIDAndExpectedResumeID() {

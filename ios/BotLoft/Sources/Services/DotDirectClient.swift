@@ -954,17 +954,14 @@ public actor DotDirectClient {
                 try Task.checkCancellation()
                 // A completed turn whose server copy has no text cannot vouch for the partial on
                 // screen: keep the turn open (checkpoint kept) instead of calling the partial final.
-                let confirmedComplete = recovered.state == .completed && !recovered.text.isEmpty
+                let confirmedComplete = recovered.done
                 let merged = DotNativeTurnUpdate(messageId: recovered.messageId.isEmpty ? partial.messageId : recovered.messageId,
                     threadId: activeThreadId, text: text, thought: partial.thought,
                     tools: partial.tools, done: confirmedComplete, state: recovered.state)
                 await onUpdate(merged)
                 if recovered.state == .completed {
                     if confirmedComplete { return merged }
-                    if !partial.text.isEmpty || gate.didDropEvents {
-                        throw DotDirectError.turnUnconfirmed(checkpoint, merged, "Dot reports the turn completed, but its reply text could not be read back. The reply on screen may be partial.")
-                    }
-                    throw DotDirectError.emptyReply("completed")
+                    throw DotDirectError.turnUnconfirmed(checkpoint, merged, "Dot reports the turn completed, but its reply text could not be read back. The reply on screen may be partial.")
                 }
                 if recovered.state == .interrupted || recovered.state == .failed {
                     throw DotDirectError.turnInterrupted(merged, detail)

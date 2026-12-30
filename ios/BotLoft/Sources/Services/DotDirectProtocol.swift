@@ -300,7 +300,7 @@ public struct DotNativeTurnUpdate: Equatable, Sendable {
     public let thought: String?
     public let tools: [SyncedToolCall]
     public let state: DotNativeTurnState
-    public var done: Bool { state == .completed }
+    public var done: Bool { state == .completed && !text.isEmpty }
 
     public init(
         messageId: String,
