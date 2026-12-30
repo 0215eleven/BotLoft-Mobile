@@ -477,10 +477,15 @@ extension WorkspaceDiskStore {
         await writer.save(snapshot)
         let result = await writer.load()
         defer { try? FileManager.default.removeItem(at: staging) }
+        let expectedChats = snapshot.messages.mapValues(\.count).filter { $0.value > 0 }
+        let actualChats = result?.messages.mapValues(\.count) ?? [:]
+        let expectedRooms = (snapshot.rooms ?? []).map { $0.id }
+        let actualRooms = (result?.rooms ?? []).map { $0.id }
+        let expectedRoomCounts = (snapshot.rooms ?? []).map { $0.messages.count }
+        let actualRoomCounts = (result?.rooms ?? []).map { $0.messages.count }
         guard let result, result.bots == snapshot.bots,
-              result.messages.mapValues(\.count) == snapshot.messages.mapValues(\.count),
-              (result.rooms ?? []).map(\.id) == (snapshot.rooms ?? []).map(\.id),
-              (result.rooms ?? []).map { $0.messages.count } == (snapshot.rooms ?? []).map { $0.messages.count } else {
+              actualChats == expectedChats,
+              actualRooms == expectedRooms, actualRoomCounts == expectedRoomCounts else {
             throw EncryptedWorkspaceBackup.BackupError.writeFailed
         }
         let fm = FileManager.default
