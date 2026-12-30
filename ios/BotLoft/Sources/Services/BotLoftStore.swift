@@ -2158,6 +2158,14 @@ public final class BotLoftStore {
                             scheduleCacheSave()
                             return
                         }
+                        if recovered.state == .completed && recovered.text.isEmpty,
+                           let prior = messages.first(where: { $0.id == pending.replyMessageId }), !prior.text.isEmpty {
+                            // Completed on the server, but its text could not be read back: keep the
+                            // checkpoint so a later refresh can still replace the partial reply.
+                            dotDirectStatusError = "Dot finished, but its full reply could not be read back yet. The reply shown may be partial; refresh later."
+                            scheduleCacheSave()
+                            return
+                        }
                         let error: String? = recovered.state == .completed
                             ? (recovered.text.isEmpty ? "Dot completed without a text reply." : nil)
                             : "Dot generation ended: \(recovered.state.rawValue)"
