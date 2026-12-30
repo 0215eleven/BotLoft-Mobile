@@ -255,7 +255,7 @@ actor WorkspaceDiskStore {
     private func write<Value: Encodable>(_ value: Value, to url: URL) -> Bool {
         guard let data = try? JSONEncoder().encode(value) else { return false }
         do {
-            try data.write(to: url, options: [.atomic, .completeFileProtection])
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             return true
         } catch {
             return false
@@ -308,7 +308,7 @@ actor WorkspaceDiskStore {
                 if !FileManager.default.fileExists(atPath: fileURL.path) {
                     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     do {
-                        try Data(part.path.utf8).write(to: fileURL, options: [.atomic, .completeFileProtection])
+                        try Data(part.path.utf8).write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
                     } catch {
                         // Could not store it separately: keep it inline so nothing is lost.
                         stored.append(part)
