@@ -317,7 +317,7 @@ public enum LocalRoomOrchestrator {
 
         let recent = history
             .filter { $0.notice != true && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-            .suffix(14)
+            .suffix(member.platform == .geminiWeb ? 6 : 14)
 
         if !recent.isEmpty {
             lines.append("")
@@ -325,7 +325,8 @@ public enum LocalRoomOrchestrator {
             for msg in recent {
                 let speaker = msg.isUser ? "User" : msg.author
                 let clean = msg.text.trimmingCharacters(in: .whitespacesAndNewlines)
-                let snippet = clean.count > 1200 ? String(clean.prefix(1200)) + "…" : clean
+                let limit = member.platform == .geminiWeb ? 600 : 1200
+                let snippet = clean.count > limit ? String(clean.prefix(limit)) + "…" : clean
                 lines.append("[\(speaker)]: \(snippet)")
             }
         }
@@ -845,7 +846,8 @@ public enum LocalRoomOrchestrator {
                 conversationId: existingSessionId,
                 explicitCursor: nil,
                 model: context.geminiModel,
-                attachments: []
+                attachments: [],
+                recoverEmpty: true
             ) { partial in
                 await onPartialText(partial.renderedTextWithCitations)
             }

@@ -194,6 +194,27 @@ public enum GeminiWebDirectProtocol {
         return stockFailureReplies.contains(normalized)
     }
 
+    public static func confirmedReply(in transcript: GeminiWebConversationTranscript, prompt: String) -> GeminiWebTurnSnapshot? {
+        guard let lastUser = transcript.messages.lastIndex(where: { $0.role == "user" }),
+              transcript.messages[lastUser].text.trimmingCharacters(in: .whitespacesAndNewlines) ==
+                prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+              lastUser + 1 < transcript.messages.count else { return nil }
+        let answer = transcript.messages[(lastUser + 1)...].first { $0.role == "bot" }
+        guard let answer,
+              (!answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !answer.media.isEmpty),
+              !isStockFailureReply(answer.text) else { return nil }
+        return GeminiWebTurnSnapshot(
+            conversationId: transcript.conversationId,
+            responseId: transcript.lastTurn?.responseId ?? "",
+            candidateId: answer.id,
+            text: answer.text,
+            thought: answer.thought,
+            tools: answer.tools,
+            media: answer.media,
+            citations: answer.citations
+        )
+    }
+
     public static func normalizeConversationId(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
@@ -1226,6 +1247,7 @@ public final class GeminiWebBatchexecuteParser {
     private var buffer = ""
     private var strippedXSSI = false
     private var sawFrame = false
+    private var frameTags: [String] = []
     private let maxFrameChars: Int
 
     public init(maxFrameChars: Int = 8 * 1024 * 1024) {
@@ -1233,6 +1255,11 @@ public final class GeminiWebBatchexecuteParser {
     }
 
     public var hasFrames: Bool { sawFrame }
+
+    public func takeFrameTags() -> [String] {
+        defer { frameTags.removeAll(keepingCapacity: true) }
+        return frameTags
+    }
 
     public func push(_ chunk: String) throws -> [GeminiWebBatchexecuteEvent] {
         if !chunk.isEmpty { buffer += chunk }
@@ -1276,19 +1303,19 @@ public final class GeminiWebBatchexecuteParser {
             let bodyStart = buffer.index(after: newlineIdx)
             let isCRLF = buffer[newlineIdx] == "\r\n"
 
-            let remainingCount = buffer.distance(from: bodyStart, to: buffer.endIndex)
+            let remainingCount = buffer.utf8.distance(from: bodyStart, to: buffer.endIndex)
             let adjustedLen = max(0, frameLen - (isCRLF ? 2 : 1))
             if remainingCount < adjustedLen {
                 break
             }
 
-            let candidateEnd = buffer.index(bodyStart, offsetBy: adjustedLen)
+            let candidateEnd = buffer.utf8.index(bodyStart, offsetBy: adjustedLen)
             let endIdx: String.Index
             if candidateEnd > bodyStart,
                buffer[buffer.index(before: candidateEnd)] == "\n" || buffer[buffer.index(before: candidateEnd)] == "\r\n" {
                 endIdx = candidateEnd
             } else if remainingCount >= frameLen {
-                endIdx = buffer.index(bodyStart, offsetBy: frameLen)
+                endIdx = buffer.utf8.index(bodyStart, offsetBy: frameLen)
             } else if let lineEnd = buffer[bodyStart...].firstIndex(where: { $0 == "\n" || $0 == "\r\n" }) {
                 endIdx = buffer.index(after: lineEnd)
             } else {
@@ -1331,6 +1358,11 @@ public final class GeminiWebBatchexecuteParser {
         guard let rows = parsed as? [Any] else { return }
         for row in rows {
             guard let envelope = row as? [Any], let tag = envelope.first as? String else { continue }
+            if ["wrb.fr", "e", "er", "err"].contains(tag) { frameTags.append(tag) }
+            if tag == "er" || tag == "err" {
+                let code = (envelope.count > 4 ? envelope[4] as? NSNumber : nil)?.intValue ?? 0
+                events.append(.error(code: code, rpcId: nil, message: "Gemini Web returned an error frame"))
+            }
             if tag == "wrb.fr" {
                 let rpcId = (envelope.count > 1 ? envelope[1] as? String : nil) ?? ""
                 let inner = envelope.count > 2 ? envelope[2] : nil
@@ -1394,6 +1426,13 @@ public final class GeminiWebStreamAccumulator {
 
         func visit(_ node: Any?, depth: Int) {
             guard depth <= 8 else { return }
+            if let arr = node as? [Any], arr.count > 1, let meta = arr[1] as? [Any],
+               let cid = meta.first as? String, cid.hasPrefix("c_") {
+                fallbackConversationId = cid
+                if meta.count > 1, let rid = meta[1] as? String, rid.hasPrefix("r_") {
+                    fallbackResponseId = rid
+                }
+            }
             if let cand = GeminiWebDirectProtocol.extractCandidate(from: node) {
                 found = true
                 if !cand.conversationId.isEmpty { fallbackConversationId = cand.conversationId }
@@ -1413,7 +1452,9 @@ public final class GeminiWebStreamAccumulator {
                     media: media,
                     latestRaw: cand.raw
                 )
-                if primaryId == nil { primaryId = key }
+                if primaryId == nil || (candidates[primaryId!]?.text.isEmpty == true && !mergedText.isEmpty) {
+                    primaryId = key
+                }
                 return
             }
             guard let arr = node as? [Any] else { return }

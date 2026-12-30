@@ -31,6 +31,35 @@ public enum GeminiWebDirectError: LocalizedError, Sendable {
     }
 }
 
+public actor GeminiWebFrameLog {
+    public static let shared = GeminiWebFrameLog()
+    private var entries: [String] = []
+
+    public func record(event: GeminiWebBatchexecuteEvent, answerLength: Int = 0) {
+        let summary: String
+        switch event {
+        case .rpc(let id, _):
+            let safeId = id.count <= 16 && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+                ? id : "redacted"
+            summary = "wrb.fr rpc=\(safeId) answer_chars=\(answerLength)"
+        case .error(let code, _, _):
+            summary = "wrb.fr error_code=\(code)"
+        }
+        entries.append(summary)
+        if entries.count > 80 { entries.removeFirst(entries.count - 80) }
+    }
+
+    public func record(tag: String) {
+        guard ["wrb.fr", "e", "er", "err"].contains(tag) else { return }
+        entries.append("frame=\(tag)")
+        if entries.count > 80 { entries.removeFirst(entries.count - 80) }
+    }
+
+    public func export() -> String {
+        (["Gemini Web frame summaries (no prompts, replies, cookies, or tokens):"] + entries).joined(separator: "\n")
+    }
+}
+
 public struct GeminiWebVerifiedSession: Sendable {
     public let authUser: String
     public let email: String?
@@ -557,6 +586,49 @@ public actor GeminiWebDirectClient {
         explicitCursor: GeminiWebTurnCursor? = nil,
         model: GeminiWebModelOption? = nil,
         attachments: [MobileOutboundAttachment] = [],
+        recoverEmpty: Bool = false,
+        onUpdate: @escaping @Sendable (GeminiWebTurnSnapshot) async -> Void
+    ) async throws -> GeminiWebTurnSnapshot {
+        let first = try await streamMessageAttempt(
+            credentials: credentials, text: text, conversationId: conversationId,
+            explicitCursor: explicitCursor, model: model, attachments: attachments,
+            forceBootstrap: false, allowEmpty: recoverEmpty, onUpdate: onUpdate
+        )
+        if !recoverEmpty { return first }
+        if !first.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           !GeminiWebDirectProtocol.isStockFailureReply(first.text) || !first.media.isEmpty {
+            return first
+        }
+        try Task.checkCancellation()
+        let readbackId = first.conversationId.isEmpty ? conversationId : first.conversationId
+        if let readbackId, !readbackId.isEmpty,
+           let history = try? await getConversation(credentials: credentials, conversationId: readbackId),
+           let confirmed = GeminiWebDirectProtocol.confirmedReply(in: history, prompt: text) {
+            return confirmed
+        }
+        // Retry only after an empty/stock answer and an unsuccessful history check.
+        // Fresh bootstrap provides a new at token and buildStreamGenerateURL generates a new bl/rid.
+        let second = try await streamMessageAttempt(
+            credentials: credentials, text: text, conversationId: readbackId,
+            explicitCursor: nil, model: model, attachments: attachments,
+            forceBootstrap: true, allowEmpty: true, onUpdate: onUpdate
+        )
+        if second.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && second.media.isEmpty ||
+           GeminiWebDirectProtocol.isStockFailureReply(second.text) && second.media.isEmpty {
+            throw GeminiWebDirectError.httpError(502, "Gemini Web did not return an answer")
+        }
+        return second
+    }
+
+    private func streamMessageAttempt(
+        credentials: GeminiWebDirectCredentials,
+        text: String,
+        conversationId: String?,
+        explicitCursor: GeminiWebTurnCursor? = nil,
+        model: GeminiWebModelOption? = nil,
+        attachments: [MobileOutboundAttachment],
+        forceBootstrap: Bool,
+        allowEmpty: Bool,
         onUpdate: @escaping @Sendable (GeminiWebTurnSnapshot) async -> Void
     ) async throws -> GeminiWebTurnSnapshot {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -576,7 +648,7 @@ public actor GeminiWebDirectClient {
         }
         try Task.checkCancellation()
 
-        let bootstrap = try await fetchBootstrap(credentials: credentials, conversationId: nil, forceRefresh: false)
+        let bootstrap = try await fetchBootstrap(credentials: credentials, conversationId: nil, forceRefresh: forceBootstrap)
         try Task.checkCancellation()
 
         var uploaded: [GeminiWebUploadedAttachment] = []
@@ -650,10 +722,13 @@ public actor GeminiWebDirectClient {
                     if let chunk = String(data: pendingBytes, encoding: .utf8) {
                         pendingBytes.removeAll(keepingCapacity: true)
                         let events = try parser.push(chunk)
+                        for tag in parser.takeFrameTags() { await GeminiWebFrameLog.shared.record(tag: tag) }
                         for event in events {
                             switch event {
                             case .rpc(_, let rpcPayload):
-                                if let snap = accumulator.push(rpcPayload) {
+                                let update = accumulator.push(rpcPayload)
+                                await GeminiWebFrameLog.shared.record(event: event, answerLength: update?.text.count ?? 0)
+                                if let snap = update {
                                     let textChanged = snap.text.count != lastEmittedLength
                                     let thoughtChanged = (snap.thought ?? "") != lastEmittedThought
                                     if textChanged || thoughtChanged {
@@ -663,11 +738,12 @@ public actor GeminiWebDirectClient {
                                     }
                                 }
                             case .error(let code, _, let message):
-                                if code == 16 || code == 401 || code == 403 {
+                                await GeminiWebFrameLog.shared.record(event: event)
+                                if [16, 401, 403, 1013, 1037, 1050, 1052].contains(code) {
                                     bootstrapCache = nil
                                     throw GeminiWebDirectError.unauthorized(message)
                                 }
-                                if code == 429 { throw GeminiWebDirectError.rateLimited }
+                                if code == 429 || code == 1060 { throw GeminiWebDirectError.rateLimited }
                                 throw GeminiWebDirectError.httpError(code == 0 ? 502 : code, message)
                             }
                         }
@@ -677,16 +753,20 @@ public actor GeminiWebDirectClient {
             if !pendingBytes.isEmpty {
                 let tail = String(decoding: pendingBytes, as: UTF8.self)
                 let events = try parser.push(tail)
+                for tag in parser.takeFrameTags() { await GeminiWebFrameLog.shared.record(tag: tag) }
                 for event in events {
                     if case .rpc(_, let rpcPayload) = event {
-                        _ = accumulator.push(rpcPayload)
+                        let update = accumulator.push(rpcPayload)
+                        await GeminiWebFrameLog.shared.record(event: event, answerLength: update?.text.count ?? 0)
                     }
                 }
             }
             let finishingEvents = try parser.finish()
+            for tag in parser.takeFrameTags() { await GeminiWebFrameLog.shared.record(tag: tag) }
             for event in finishingEvents {
                 if case .rpc(_, let rpcPayload) = event {
-                    _ = accumulator.push(rpcPayload)
+                    let update = accumulator.push(rpcPayload)
+                    await GeminiWebFrameLog.shared.record(event: event, answerLength: update?.text.count ?? 0)
                 }
             }
         } catch is CancellationError {
@@ -696,17 +776,24 @@ public actor GeminiWebDirectClient {
         } catch let err as GeminiWebDirectError {
             throw err
         } catch {
-            // The stream dropped before Gemini finished. Partial text is not a finished reply:
-            // surface it as a network error so the caller keeps what arrived and reconciles
-            // with the server's history instead of marking the turn complete.
+            if let partial = accumulator.snapshot(done: true),
+               !partial.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !GeminiWebDirectProtocol.isStockFailureReply(partial.text) {
+                return partial
+            }
             throw GeminiWebDirectError.network(error.localizedDescription)
         }
 
         guard let finalSnap = accumulator.snapshot(done: true) else {
+            if allowEmpty {
+                return GeminiWebTurnSnapshot(conversationId: normalizedConvId, responseId: "", candidateId: "",
+                    text: "", thought: nil, tools: [], media: [], citations: [])
+            }
             throw GeminiWebDirectError.httpError(502, "Gemini Web returned an empty response")
         }
 
-        if !finalSnap.conversationId.isEmpty && !finalSnap.responseId.isEmpty {
+        if !finalSnap.conversationId.isEmpty && !finalSnap.responseId.isEmpty &&
+           !GeminiWebDirectProtocol.isStockFailureReply(finalSnap.text) {
             let norm = GeminiWebDirectProtocol.normalizeConversationId(finalSnap.conversationId)
             sessionCursors[norm] = GeminiWebTurnCursor(
                 conversationId: norm,
@@ -778,7 +865,7 @@ public actor GeminiWebDirectClient {
         for event in events {
             switch event {
             case .error(let code, _, let message):
-                if (code == 16 || code == 401 || code == 403) && retryOnAuth {
+                if [16, 401, 403, 1013, 1037, 1050, 1052].contains(code) && retryOnAuth {
                     bootstrapCache = nil
                     return try await callRPC(
                         credentials: credentials,
@@ -789,7 +876,7 @@ public actor GeminiWebDirectClient {
                         retryOnAuth: false
                     )
                 }
-                if code == 16 || code == 401 || code == 403 {
+                if [16, 401, 403, 1013, 1037, 1050, 1052].contains(code) {
                     throw GeminiWebDirectError.unauthorized(message)
                 }
                 throw GeminiWebDirectError.httpError(code == 0 ? 502 : code, message)
