@@ -85,6 +85,7 @@ public struct DotDirectCredentials: Codable, Equatable, Sendable {
     public var planType: String?
     public var expiresAtMs: Double?
     public var savedAt: Double
+    public var localLoginId: String?
 
     public init(
         accessToken: String,
@@ -101,7 +102,8 @@ public struct DotDirectCredentials: Codable, Equatable, Sendable {
         avatarUrl: String? = nil,
         planType: String? = nil,
         expiresAtMs: Double? = nil,
-        savedAt: Double = Date().timeIntervalSince1970
+        savedAt: Double = Date().timeIntervalSince1970,
+        localLoginId: String? = nil
     ) {
         self.accessToken = accessToken
         self.refreshToken = refreshToken
@@ -118,6 +120,19 @@ public struct DotDirectCredentials: Codable, Equatable, Sendable {
         self.planType = planType
         self.expiresAtMs = expiresAtMs
         self.savedAt = savedAt
+        self.localLoginId = localLoginId
+    }
+
+    /// Stable across OAuth rotation; a fresh user login gets its own epoch.
+    var refreshSessionKey: String {
+        if let localLoginId, !localLoginId.isEmpty { return localLoginId }
+        return [deviceId, chatgptAccountId ?? "", chatgptUserId ?? ""].joined(separator: "|")
+    }
+
+    func acceptsRefresh(original: DotDirectCredentials, result: DotDirectCredentials) -> Bool {
+        refreshSessionKey == original.refreshSessionKey
+            && result.savedAt >= savedAt
+            && result.localLoginId == original.localLoginId
     }
 
     public var hasAccessToken: Bool {
@@ -267,7 +282,8 @@ public enum DotDirectAuth {
             avatarUrl: idJWT.avatarUrl ?? accessJWT.avatarUrl ?? existing?.avatarUrl,
             planType: accessJWT.planType ?? idJWT.planType ?? existing?.planType,
             expiresAtMs: expiresAtMs,
-            savedAt: now.timeIntervalSince1970
+            savedAt: now.timeIntervalSince1970,
+            localLoginId: existing?.localLoginId
         )
     }
 

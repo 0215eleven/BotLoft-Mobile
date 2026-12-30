@@ -76,6 +76,41 @@ public final class BotLoftStore {
     }
     /// Active native threadId per bot when using Codex App-Server model mode.
     public var dotNativeThreadByBotId: [String: String] = [:]
+    private struct DotPendingNativeTurn: Codable {
+        let checkpoint: DotNativeTurnCheckpoint
+        let userMessageId: String
+        let replyMessageId: String
+    }
+
+    private struct DotNativeBindings: Codable {
+        let loginScope: String
+        let threads: [String: String]
+        let pending: [String: DotPendingNativeTurn]
+    }
+
+    private static let dotNativeBindingsKey = "botloft.dot.nativeBindings.v1"
+    private var dotNativePendingByBotId: [String: DotPendingNativeTurn] = [:]
+
+    private func restoreDotNativeBindings() {
+        guard let loginScope = dotDirectCredentials?.refreshSessionKey,
+              let data = UserDefaults.standard.data(forKey: Self.dotNativeBindingsKey),
+              let saved = try? JSONDecoder().decode(DotNativeBindings.self, from: data),
+              saved.loginScope == loginScope else { return }
+        dotNativeThreadByBotId = saved.threads
+        dotNativePendingByBotId = saved.pending
+    }
+
+    private func persistDotNativeBindings() {
+        guard let loginScope = dotDirectCredentials?.refreshSessionKey else {
+            UserDefaults.standard.removeObject(forKey: Self.dotNativeBindingsKey)
+            return
+        }
+        let saved = DotNativeBindings(loginScope: loginScope, threads: dotNativeThreadByBotId, pending: dotNativePendingByBotId)
+        if let data = try? JSONEncoder().encode(saved) {
+            UserDefaults.standard.set(data, forKey: Self.dotNativeBindingsKey)
+        }
+    }
+
 
     // MARK: - Direct Meta Muse State (Mobile Direct Mode)
     public var museDirectCredentials: MuseDirectCredentials?
@@ -178,18 +213,21 @@ public final class BotLoftStore {
            let decoded = try? JSONDecoder().decode([String: [String: String]].self, from: rawData) {
             self.localRoomSessionMap = decoded
         }
+        restoreDotNativeBindings()
         let store = diskStore
         Task { @MainActor [weak self] in
             let loaded = await store.load()
             self?.finishLoadingWorkspace(loaded)
         }
         Task { [weak self] in
-            await DotDirectClient.shared.setRefreshedCredentialsHandler { [weak self] refreshed in
+            await DotDirectClient.shared.setRefreshedCredentialsHandler { [weak self] original, refreshed in
                 await MainActor.run {
-                    guard let self else { return }
+                    guard let self, let current = self.dotDirectCredentials,
+                          current.acceptsRefresh(original: original, result: refreshed) else { return }
                     self.dotDirectCredentials = refreshed
                     self.dotDirectAuthExpired = false
                     KeychainStore.saveDotDirectCredentials(refreshed)
+                    self.persistDotNativeBindings()
                 }
             }
         }
@@ -1843,7 +1881,29 @@ public final class BotLoftStore {
     public static let localDirectDotBotId = "bot_ios_dot_direct"
 
     public func completeDotDirectLogin(_ credentials: DotDirectCredentials) {
+        var credentials = credentials
+        let sameVerifiedAccount: Bool = {
+            guard let previous = dotDirectCredentials,
+                  let accountId = previous.chatgptAccountId, !accountId.isEmpty,
+                  let userId = previous.chatgptUserId, !userId.isEmpty else { return false }
+            return credentials.chatgptAccountId == accountId && credentials.chatgptUserId == userId
+        }()
+        credentials.localLoginId = UUID().uuidString
+        // A new sign-in is a different refresh epoch, even if it is the same account.
+        let allBotIds = Set(snapshot.bots.map(\.id)).union(dotDirectGeneration.keys)
+        for botId in allBotIds { bumpDotDirectGeneration(for: botId) }
+        for (botId, task) in dotDirectTasks {
+            task.cancel()
+            typingByBotId[botId] = false
+        }
+        dotDirectTasks.removeAll()
+        if !sameVerifiedAccount {
+            dotNativeThreadByBotId.removeAll()
+            dotNativePendingByBotId.removeAll()
+            dotDirectActiveDotIdByBotId.removeAll()
+        }
         dotDirectCredentials = credentials
+        persistDotNativeBindings()
         dotDirectAuthExpired = false
         dotDirectStatusError = nil
         dotQuotaError = nil
@@ -1867,7 +1927,9 @@ public final class BotLoftStore {
         dotDirectTasks.removeAll()
         dotDirectActiveDotIdByBotId.removeAll()
         dotNativeThreadByBotId.removeAll()
+        dotNativePendingByBotId.removeAll()
         dotDirectCredentials = nil
+        persistDotNativeBindings()
         dotDirectAuthExpired = false
         dotDirectStatusError = nil
         dotProfiles = []
@@ -2011,6 +2073,8 @@ public final class BotLoftStore {
         typingByBotId[bot.id] = false
         dotDirectActiveDotIdByBotId[bot.id] = profile.id
         dotNativeThreadByBotId[bot.id] = profile.activeRootThreadId.isEmpty ? nil : profile.activeRootThreadId
+        dotNativePendingByBotId.removeValue(forKey: bot.id)
+        persistDotNativeBindings()
         if let idx = snapshot.bots.firstIndex(where: { $0.id == bot.id }) {
             snapshot.bots[idx].activeSessionId = profile.messagingRoomId
         }
@@ -2030,6 +2094,8 @@ public final class BotLoftStore {
 
         if !selectedDotModelId.isEmpty {
             dotNativeThreadByBotId.removeValue(forKey: bot.id)
+            dotNativePendingByBotId.removeValue(forKey: bot.id)
+            persistDotNativeBindings()
             snapshot.messages[bot.id] = []
             scheduleCacheSave()
             return
@@ -2073,8 +2139,54 @@ public final class BotLoftStore {
         }
 
         do {
-            if !selectedDotModelId.isEmpty,
-               let threadId = dotNativeThreadByBotId[bot.id], !threadId.isEmpty {
+            if !selectedDotModelId.isEmpty {
+                guard let threadId = dotNativeThreadByBotId[bot.id], !threadId.isEmpty else { return }
+                if let pending = dotNativePendingByBotId[bot.id] {
+                    guard pending.checkpoint.threadId == threadId,
+                          dotDirectTasks[bot.id] == nil else { return }
+                    if let recovered = try await DotDirectClient.shared.readNativeTurn(credentials: credentials, checkpoint: pending.checkpoint) {
+                        guard (dotDirectGeneration[bot.id] ?? 0) == gen else { return }
+                        var messages = snapshot.messages[bot.id] ?? []
+                        if !recovered.text.isEmpty {
+                            let prior = messages.first { $0.id == pending.replyMessageId }
+                            let terminal = recovered.state == .completed || recovered.state == .interrupted || recovered.state == .failed
+                            let text = terminal || recovered.text.count >= (prior?.text.count ?? 0)
+                                ? recovered.text : (prior?.text ?? recovered.text)
+                            let reply = SyncedMessage(
+                                id: terminal && !recovered.messageId.isEmpty ? recovered.messageId : pending.replyMessageId,
+                                botId: bot.id, accountId: bot.activeAccountId, role: "bot", text: text,
+                                createdAt: prior?.createdAt ?? Date().timeIntervalSince1970 * 1000
+                            )
+                            messages.removeAll { $0.id == pending.replyMessageId || $0.id == reply.id }
+                            messages.append(reply)
+                            snapshot.messages[bot.id] = messages
+                        }
+                        if recovered.state != .completed && recovered.state != .interrupted && recovered.state != .failed {
+                            dotDirectStatusError = "Dot is still working; refresh to check the original turn."
+                            scheduleCacheSave()
+                            return
+                        }
+                        if recovered.state == .completed && !recovered.done {
+                            // Keep the checkpoint even when no partial was saved: the reply may be
+                            // temporarily absent from readback.
+                            dotDirectStatusError = "Dot finished, but its full reply could not be read back yet. The reply shown may be partial; refresh later."
+                            scheduleCacheSave()
+                            return
+                        }
+                        let error: String? = recovered.state == .completed
+                            ? (recovered.text.isEmpty ? "Dot completed without a text reply." : nil)
+                            : "Dot generation ended: \(recovered.state.rawValue)"
+                        markMessageDelivery(botId: bot.id, messageId: pending.userMessageId, delivery: "sent", error: error)
+                        dotNativePendingByBotId.removeValue(forKey: bot.id)
+                        persistDotNativeBindings()
+                        scheduleCacheSave()
+                        dotDirectStatusError = error
+                        return
+                    }
+                    guard (dotDirectGeneration[bot.id] ?? 0) == gen else { return }
+                    dotDirectStatusError = "The original Dot turn is not confirmed. Refresh later or explicitly start a new conversation."
+                    return
+                }
                 let nativeMsgs = try await DotDirectClient.shared.readNativeThread(
                     credentials: credentials,
                     threadId: threadId,
@@ -2162,6 +2274,20 @@ public final class BotLoftStore {
             return
         }
 
+        if !selectedDotModelId.isEmpty, dotNativePendingByBotId[bot.id] != nil {
+            let priorGeneration = dotDirectGeneration[bot.id] ?? 0
+            await refreshDotDirectHistory(for: bot, force: false)
+            guard dotDirectCredentials?.refreshSessionKey == credentials.refreshSessionKey,
+                  (dotDirectGeneration[bot.id] ?? 0) == priorGeneration else { return }
+            if dotNativePendingByBotId[bot.id] != nil {
+                appendOrUpdateMessage(botId: bot.id, message: optimisticUserMsg)
+                markMessageDelivery(botId: bot.id, messageId: optimisticUserMsg.id, delivery: "failed",
+                    error: "The previous Dot turn is unconfirmed. Refresh it or start a new conversation before sending again.")
+                scheduleCacheSave()
+                return
+            }
+        }
+
         let generation = bumpDotDirectGeneration(for: bot.id)
         dotDirectTasks.removeValue(forKey: bot.id)?.cancel()
 
@@ -2201,7 +2327,18 @@ public final class BotLoftStore {
                         threadId: existingThread,
                         model: chosenModelId,
                         effort: "medium",
-                        turnKey: botId
+                        turnKey: botId,
+                        onCheckpoint: { [weak self] checkpoint in
+                            await MainActor.run {
+                                guard let self, (self.dotDirectGeneration[botId] ?? 0) == generation else { return }
+                                self.dotNativeThreadByBotId[botId] = checkpoint.threadId
+                                self.dotNativePendingByBotId[botId] = DotPendingNativeTurn(
+                                    checkpoint: checkpoint, userMessageId: optimisticUserMsg.id, replyMessageId: replyId
+                                )
+                                self.persistDotNativeBindings()
+                                self.flushCacheToDisk()
+                            }
+                        }
                     ) { [weak self] partial in
                         await MainActor.run {
                             guard let self, (self.dotDirectGeneration[botId] ?? 0) == generation else { return }
@@ -2220,6 +2357,8 @@ public final class BotLoftStore {
 
                     guard (self.dotDirectGeneration[botId] ?? 0) == generation else { return }
                     self.dotNativeThreadByBotId[botId] = finalUpdate.threadId
+                    self.dotNativePendingByBotId.removeValue(forKey: botId)
+                    self.persistDotNativeBindings()
                     self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "sent", error: nil)
                     let finalMsg = SyncedMessage(
                         id: finalUpdate.messageId.isEmpty ? replyId : finalUpdate.messageId,
@@ -2351,6 +2490,7 @@ public final class BotLoftStore {
                 self.snapshot.messages[botId]?.removeAll { $0.id == replyId && $0.text.isEmpty }
                 self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "failed", error: err.localizedDescription)
             } catch is CancellationError {
+                guard (self.dotDirectGeneration[botId] ?? 0) == generation else { return }
                 self.typingByBotId[botId] = false
                 self.dotDirectTasks.removeValue(forKey: botId)
             } catch let err as DotDirectError {
@@ -2361,6 +2501,47 @@ public final class BotLoftStore {
                     return
                 }
                 self.dotDirectStatusError = err.localizedDescription
+                switch err {
+                case .turnUnconfirmed(let checkpoint, let partial, _):
+                    self.dotNativeThreadByBotId[botId] = checkpoint.threadId
+                    self.dotNativePendingByBotId[botId] = DotPendingNativeTurn(
+                        checkpoint: checkpoint, userMessageId: optimisticUserMsg.id, replyMessageId: replyId
+                    )
+                    self.persistDotNativeBindings()
+                    if !partial.text.isEmpty {
+                        self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(
+                            id: replyId, botId: botId, accountId: accountId, role: "bot",
+                            text: partial.text, createdAt: placeholderReply.createdAt,
+                            tools: partial.tools.isEmpty ? nil : partial.tools
+                        ))
+                    } else {
+                        self.snapshot.messages[botId]?.removeAll { $0.id == replyId && $0.text.isEmpty }
+                    }
+                    self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id,
+                        delivery: checkpoint.turnId == nil ? "accepted" : "sent", error: err.localizedDescription)
+                    self.flushCacheToDisk()
+                    return
+                case .turnInterrupted(let partial, _):
+                    self.dotNativePendingByBotId.removeValue(forKey: botId)
+                    self.persistDotNativeBindings()
+                    if !partial.text.isEmpty {
+                        self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(
+                            id: replyId, botId: botId, accountId: accountId, role: "bot",
+                            text: partial.text, createdAt: placeholderReply.createdAt,
+                            tools: partial.tools.isEmpty ? nil : partial.tools
+                        ))
+                    } else {
+                        self.snapshot.messages[botId]?.removeAll { $0.id == replyId && $0.text.isEmpty }
+                    }
+                    self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "sent", error: err.localizedDescription)
+                    self.flushCacheToDisk()
+                    return
+                case .httpError, .emptyReply:
+                    // A known server rejection or completed empty reply is not uncertain delivery.
+                    self.dotNativePendingByBotId.removeValue(forKey: botId)
+                    self.persistDotNativeBindings()
+                default: break
+                }
                 self.snapshot.messages[botId]?.removeAll { $0.id == replyId && $0.text.isEmpty }
                 if case .turnTimedOut = err {
                     self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "sent", error: nil)

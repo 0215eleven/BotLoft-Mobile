@@ -225,13 +225,82 @@ public enum DotCalpicoEvent: Equatable, Sendable {
     case activity(code: String, text: String?, busy: Bool)
 }
 
+public enum DotNativeTurnState: String, Codable, Equatable, Sendable {
+    case running, completed, interrupted, failed, unknown
+
+    static func serverStatus(_ value: String?) -> Self {
+        switch value?.lowercased() {
+        case "completed": return .completed
+        case "interrupted", "cancelled", "canceled": return .interrupted
+        case "failed": return .failed
+        case "inprogress", "in_progress", "running", "pending": return .running
+        default: return .unknown
+        }
+    }
+}
+
+/// A persisted server-confirmed thread and the exact turn receipt, when available.
+/// A nil turnId means submission is uncertain, not that it is safe to send again.
+public struct DotNativeTurnCheckpoint: Codable, Equatable, Sendable {
+    public let threadId: String
+    public let turnId: String?
+
+    public init(threadId: String, turnId: String?) {
+        self.threadId = threadId
+        self.turnId = turnId
+    }
+}
+
+/// Keep pre-receipt notifications separate and only deliver events attributed to our turn.
+struct DotNativeTurnReceiptGate {
+    struct Event {
+        let method: String
+        let params: [String: Any]
+    }
+
+    let threadId: String
+    private(set) var turnId: String?
+    private(set) var didDropEvents = false
+    private var waiting: [Event] = []
+    private let limit = 2048
+
+    init(threadId: String) { self.threadId = threadId }
+
+    mutating func receive(method: String, params: [String: Any]) -> [Event] {
+        guard params["threadId"] as? String == threadId,
+              let eventTurnId = Self.eventTurnID(params), !eventTurnId.isEmpty else { return [] }
+        let event = Event(method: method, params: params)
+        guard let turnId else {
+            if waiting.count == limit {
+                waiting.removeFirst()
+                didDropEvents = true
+            }
+            waiting.append(event)
+            return []
+        }
+        return eventTurnId == turnId ? [event] : []
+    }
+
+    mutating func accept(turnId: String) -> [Event] {
+        self.turnId = turnId
+        let matched = waiting.filter { Self.eventTurnID($0.params) == turnId }
+        waiting.removeAll()
+        return matched
+    }
+
+    private static func eventTurnID(_ params: [String: Any]) -> String? {
+        (params["turnId"] as? String) ?? ((params["turn"] as? [String: Any])?["id"] as? String)
+    }
+}
+
 public struct DotNativeTurnUpdate: Equatable, Sendable {
     public let messageId: String
     public let threadId: String
     public let text: String
     public let thought: String?
     public let tools: [SyncedToolCall]
-    public let done: Bool
+    public let state: DotNativeTurnState
+    public var done: Bool { state == .completed && !text.isEmpty }
 
     public init(
         messageId: String,
@@ -239,14 +308,15 @@ public struct DotNativeTurnUpdate: Equatable, Sendable {
         text: String,
         thought: String? = nil,
         tools: [SyncedToolCall] = [],
-        done: Bool
+        done: Bool,
+        state: DotNativeTurnState? = nil
     ) {
         self.messageId = messageId
         self.threadId = threadId
         self.text = text
         self.thought = thought
         self.tools = tools
-        self.done = done
+        self.state = state ?? (done ? .completed : .running)
     }
 }
 
@@ -1261,6 +1331,29 @@ public enum DotDirectProtocol {
         return out
     }
 
+    static func confirmedThreadID(from raw: Any?, expected: String?) -> String? {
+        guard let result = raw as? [String: Any],
+              let thread = result["thread"] as? [String: Any],
+              let id = nonEmptyString(thread["id"]),
+              expected == nil || expected == id else { return nil }
+        return id
+    }
+
+    /// Returns only the requested turn; another turn in the same thread is never a fallback.
+    static func readNativeTurn(from raw: Any, threadId: String, turnId: String) -> DotNativeTurnUpdate? {
+        guard let root = raw as? [String: Any] else { return nil }
+        let thread = (root["thread"] as? [String: Any]) ?? root
+        guard thread["id"] as? String == threadId,
+              let turns = thread["turns"] as? [[String: Any]],
+              let turn = turns.first(where: { $0["id"] as? String == turnId }) else { return nil }
+        let items = (turn["items"] as? [[String: Any]]) ?? []
+        let messages = items.filter { $0["type"] as? String == "agentMessage" }
+        let text = messages.compactMap { nonEmptyString($0["text"]) }.joined(separator: "\n\n")
+        let messageId = messages.last.flatMap { nonEmptyString($0["id"]) }.map { "dot_\($0)" } ?? ""
+        let state = DotNativeTurnState.serverStatus(turn["status"] as? String)
+        return DotNativeTurnUpdate(messageId: messageId, threadId: threadId, text: text, done: state == .completed, state: state)
+    }
+
     /// Text Dot wrote after the last user message of a thread/read response; several messages
     /// are joined by a blank line. Empty when the thread has no such reply.
     public static func latestNativeReplyText(from raw: Any) -> String {
@@ -1372,6 +1465,7 @@ public final class DotNativeStreamAccumulator {
         pinnedTurnId = turnId
         guard remoteTurnId != turnId else { return }
         remoteTurnId = turnId
+        messageId = "dot_native_\(UUID().uuidString.prefix(12))"
         text = ""
         thought = ""
         toolsOrder = []
@@ -1484,17 +1578,20 @@ public final class DotNativeStreamAccumulator {
                 return .failed(errorMessage)
             }
             completionStatus = status
-            if !thought.isEmpty {
-                upsertThinkingTool(status: "completed")
-            }
-            for id in toolsOrder {
-                if var t = toolsById[id], t.status == "running" {
-                    t.status = "completed"
-                    toolsById[id] = t
+            let state = DotNativeTurnState.serverStatus(status)
+            if state == .completed {
+                if !thought.isEmpty {
+                    upsertThinkingTool(status: "completed")
+                }
+                for id in toolsOrder {
+                    if var t = toolsById[id], t.status == "running" {
+                        t.status = "completed"
+                        toolsById[id] = t
+                    }
                 }
             }
-            isCompleted = true
-            return .update(makeSnapshot(done: true))
+            isCompleted = state == .completed
+            return .update(makeSnapshot(done: state == .completed, state: state == .running ? .unknown : state))
         }
 
         return .ignored
@@ -1518,7 +1615,7 @@ public final class DotNativeStreamAccumulator {
         toolsById[tool.id] = tool
     }
 
-    public func makeSnapshot(done: Bool) -> DotNativeTurnUpdate {
+    public func makeSnapshot(done: Bool, state: DotNativeTurnState? = nil) -> DotNativeTurnUpdate {
         let orderedTools = toolsOrder.compactMap { toolsById[$0] }
         let trimmedThought = thought.trimmingCharacters(in: .whitespacesAndNewlines)
         return DotNativeTurnUpdate(
@@ -1527,7 +1624,8 @@ public final class DotNativeStreamAccumulator {
             text: text,
             thought: trimmedThought.isEmpty ? nil : trimmedThought,
             tools: orderedTools,
-            done: done
+            done: done,
+            state: state
         )
     }
 }
