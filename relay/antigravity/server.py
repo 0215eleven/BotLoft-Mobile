@@ -137,7 +137,7 @@ class Relay:
         if turn.agent:
             parts.append("Requested agent: " + turn.agent)
         for item in recent:
-            parts.extend(("User: " + item.message, "Assistant: " + item.text))
+            parts.extend(("User: " + item.message[-2_000:], "Assistant: " + item.text[-4_000:]))
         parts.append("User: " + turn.message)
         return "\n\n".join(parts)
 

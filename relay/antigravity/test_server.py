@@ -78,6 +78,18 @@ class RelayTests(unittest.TestCase):
         restarted = Relay("test-token", Path(self.temp.name) / "state", binary="unused")
         self.assertEqual(restarted.turns["t2"].status, "done")
 
+    def test_prompt_limits_saved_history_before_invoking_cli(self):
+        from server import Turn
+        previous = Turn(id="old", conversation_id="conv", message="U" * 20_000,
+                        agent="", status="done", text="A" * 100_000)
+        current = Turn(id="new", conversation_id="conv", message="follow up", agent="")
+        with self.relay.cv:
+            self.relay.turns[previous.id] = previous
+        prompt = self.relay._prompt(current)
+        self.assertIn("User: " + "U" * 2_000, prompt)
+        self.assertIn("Assistant: " + "A" * 4_000, prompt)
+        self.assertTrue(prompt.endswith("User: follow up"))
+
     def test_cancel_terminates_process_and_preserves_partial(self):
         with self.request("POST", "/v1/chat", {"id": "cancel", "conversation_id": "conv", "message": "slow"}) as response:
             self.assertIn(b"event: start", response.readline())
