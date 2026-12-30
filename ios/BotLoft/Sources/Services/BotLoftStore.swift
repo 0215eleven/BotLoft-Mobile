@@ -2754,16 +2754,20 @@ public final class BotLoftStore {
             guard let self else { return }
             do {
                 let result = try await CueDirectClient.shared.send(credentials: credentials, sessionId: sessionId, text: text) { checkpoint in
-                    guard self.cueDirectGeneration[botId] == generation else { return }
-                    self.cuePendingByBotId[botId] = CuePending(checkpoint: checkpoint,
-                        userMessageId: optimisticUserMsg.id, replyMessageId: replyId)
-                    self.persistCuePending()
-                    self.flushCacheToDisk()
+                    await MainActor.run {
+                        guard self.cueDirectGeneration[botId] == generation else { return }
+                        self.cuePendingByBotId[botId] = CuePending(checkpoint: checkpoint,
+                            userMessageId: optimisticUserMsg.id, replyMessageId: replyId)
+                        self.persistCuePending()
+                        self.flushCacheToDisk()
+                    }
                 } onPartial: { partial in
-                    guard self.cueDirectGeneration[botId] == generation else { return }
-                    self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
-                        botId: botId, accountId: bot.activeAccountId, role: "bot", text: partial,
-                        createdAt: Date().timeIntervalSince1970 * 1000))
+                    await MainActor.run {
+                        guard self.cueDirectGeneration[botId] == generation else { return }
+                        self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
+                            botId: botId, accountId: bot.activeAccountId, role: "bot", text: partial,
+                            createdAt: Date().timeIntervalSince1970 * 1000))
+                    }
                 }
                 guard self.cueDirectGeneration[botId] == generation else { return }
                 self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
