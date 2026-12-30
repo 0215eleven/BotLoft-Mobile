@@ -70,6 +70,13 @@
 		EE11AA22BB33CC44DD551001 /* CueDirectClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */; };
 		EE11AA22BB33CC44DD551002 /* CueDirectLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11AA22BB33CC44DD550002 /* CueDirectLoginSheet.swift */; };
 		EE11AA22BB33CC44DD551003 /* CueDirectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11AA22BB33CC44DD550003 /* CueDirectTests.swift */; };
+		BB2026123000000000000000 /* BotLoftStore+Hark.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000000 /* BotLoftStore+Hark.swift */; };
+		BB2026123000000000000001 /* BotLoftStore+Gemini.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000001 /* BotLoftStore+Gemini.swift */; };
+		BB2026123000000000000002 /* BotLoftStore+Dot.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000002 /* BotLoftStore+Dot.swift */; };
+		BB2026123000000000000003 /* BotLoftStore+Cue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000003 /* BotLoftStore+Cue.swift */; };
+		BB2026123000000000000004 /* BotLoftStore+Rooms.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000004 /* BotLoftStore+Rooms.swift */; };
+		BB2026123000000000000005 /* BotLoftStore+RoomRounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000005 /* BotLoftStore+RoomRounds.swift */; };
+		BB2026123000000000000006 /* BotLoftStore+Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000006 /* BotLoftStore+Persistence.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -151,6 +158,13 @@
 		EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDirectClient.swift; sourceTree = "<group>"; };
 		EE11AA22BB33CC44DD550002 /* CueDirectLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDirectLoginSheet.swift; sourceTree = "<group>"; };
 		EE11AA22BB33CC44DD550003 /* CueDirectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDirectTests.swift; sourceTree = "<group>"; };
+		AA2026123000000000000000 /* BotLoftStore+Hark.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Hark.swift"; sourceTree = "<group>"; };
+		AA2026123000000000000001 /* BotLoftStore+Gemini.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Gemini.swift"; sourceTree = "<group>"; };
+		AA2026123000000000000002 /* BotLoftStore+Dot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Dot.swift"; sourceTree = "<group>"; };
+		AA2026123000000000000003 /* BotLoftStore+Cue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Cue.swift"; sourceTree = "<group>"; };
+		AA2026123000000000000004 /* BotLoftStore+Rooms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Rooms.swift"; sourceTree = "<group>"; };
+		AA2026123000000000000005 /* BotLoftStore+RoomRounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+RoomRounds.swift"; sourceTree = "<group>"; };
+		AA2026123000000000000006 /* BotLoftStore+Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Persistence.swift"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -160,6 +174,13 @@
 				EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */,
 				EE11AA22BB33CC44DD550000 /* CueDirectProtocol.swift */,
 				6C4071142A7324A7DE5D74F1 /* BotLoftStore.swift */,
+				AA2026123000000000000006 /* BotLoftStore+Persistence.swift */,
+				AA2026123000000000000005 /* BotLoftStore+RoomRounds.swift */,
+				AA2026123000000000000004 /* BotLoftStore+Rooms.swift */,
+				AA2026123000000000000003 /* BotLoftStore+Cue.swift */,
+				AA2026123000000000000002 /* BotLoftStore+Dot.swift */,
+				AA2026123000000000000001 /* BotLoftStore+Gemini.swift */,
+				AA2026123000000000000000 /* BotLoftStore+Hark.swift */,
 				E1F2A3B4C5D6071829307002 /* DotDirectAuth.swift */,
 				E1F2A3B4C5D6071829307006 /* DotDirectClient.swift */,
 				E1F2A3B4C5D6071829307004 /* DotDirectProtocol.swift */,
@@ -387,6 +408,13 @@
 				E537510C0AE7C91BA0C6B302 /* AddStandaloneBotSheet.swift in Sources */,
 				CFA622F17392323B37B617B9 /* BotLoftApp.swift in Sources */,
 				7DEFDEAA5AECC8E3BD6651E3 /* BotLoftStore.swift in Sources */,
+				BB2026123000000000000006 /* BotLoftStore+Persistence.swift in Sources */,
+				BB2026123000000000000005 /* BotLoftStore+RoomRounds.swift in Sources */,
+				BB2026123000000000000004 /* BotLoftStore+Rooms.swift in Sources */,
+				BB2026123000000000000003 /* BotLoftStore+Cue.swift in Sources */,
+				BB2026123000000000000002 /* BotLoftStore+Dot.swift in Sources */,
+				BB2026123000000000000001 /* BotLoftStore+Gemini.swift in Sources */,
+				BB2026123000000000000000 /* BotLoftStore+Hark.swift in Sources */,
 				C6E9D1C77DCF59509D0BF5DC /* BotListView.swift in Sources */,
 				AC99A0A9940C8F36BC566BF0 /* ChatView.swift in Sources */,
 				F1EB6DA6B413A0414D6E7B39 /* KeychainStore.swift in Sources */,
