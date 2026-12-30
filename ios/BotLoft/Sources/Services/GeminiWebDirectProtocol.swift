@@ -1045,6 +1045,31 @@ public enum GeminiWebDirectProtocol {
 
     /// Reconciles remote transcript messages with local optimistic/streaming messages,
     /// ensuring no replies are lost on pull-to-refresh or consecutive sends.
+    /// Keep an unsaved local turn until history contains its reply, even if the server
+    /// already recorded the user prompt. Text alone cannot identify repeated prompts.
+    public static func mergeHistory(server: [SyncedMessage], local: [SyncedMessage]) -> [SyncedMessage] {
+        guard let lastLocalUser = local.lastIndex(where: { $0.role == "user" }),
+              ["failed", "sending"].contains(local[lastLocalUser].delivery ?? "") else { return server }
+        let localUser = local[lastLocalUser]
+        let serverIds = Set(server.map(\.id))
+        let tail = local[lastLocalUser...].filter { !serverIds.contains($0.id) && !$0.text.isEmpty }
+        guard let lastServerUser = server.lastIndex(where: { $0.role == "user" }) else {
+            return server + tail
+        }
+        let serverUser = server[lastServerUser]
+        let wasAlreadyVisible = local[..<lastLocalUser].contains { $0.id == serverUser.id }
+        let samePrompt = serverUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            == localUser.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A close timestamp is only a heuristic; when uncertain, retain the local turn
+        // rather than discard a repeated question and its partial answer.
+        let sameTurn = !wasAlreadyVisible && samePrompt
+            && abs(serverUser.createdAt - localUser.createdAt) <= 2_000
+        guard sameTurn else { return server + tail }
+        let hasServerReply = server[(lastServerUser + 1)...].contains { $0.role == "bot" && !$0.text.isEmpty }
+        if hasServerReply { return server }
+        return server + tail.filter { $0.role != "user" }
+    }
+
     public static func toSyncedMessages(
         transcript: GeminiWebConversationTranscript,
         botId: String,

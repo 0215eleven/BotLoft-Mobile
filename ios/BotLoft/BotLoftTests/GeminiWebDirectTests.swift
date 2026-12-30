@@ -321,4 +321,35 @@ final class GeminiWebDirectTests: XCTestCase {
         XCTAssertEqual(decoded, .geminiWeb)
         XCTAssertTrue(decoded.supportsNativeMobileDirect)
     }
+
+    func testMergeHistoryKeepsLocalTurnTheServerHasNotSaved() {
+        func m(_ id: String, _ role: String, _ text: String, _ t: Double, _ delivery: String? = nil) -> SyncedMessage {
+            SyncedMessage(id: id, botId: "g", accountId: "a", role: role, text: text, createdAt: t, delivery: delivery)
+        }
+        let server = [m("s1", "user", "hi", 1), m("s2", "bot", "hello", 2)]
+        let local = [m("l1", "user", "hi", 1), m("l2", "bot", "hello", 2),
+                     m("l3", "user", "next question", 3, "failed"), m("l4", "bot", "partial ans", 4), m("l5", "bot", "", 5)]
+        let merged = GeminiWebDirectProtocol.mergeHistory(server: server, local: local)
+        XCTAssertEqual(merged.map(\.id), ["s1", "s2", "l3", "l4"])
+
+        let serverWithTurn = server + [m("s3", "user", "next question", 3), m("s4", "bot", "full answer", 4)]
+        XCTAssertEqual(GeminiWebDirectProtocol.mergeHistory(server: serverWithTurn, local: local).map(\.id),
+                       ["s1", "s2", "s3", "s4"])
+        // History can contain the new prompt before it contains the streamed answer.
+        let serverWithPrompt = server + [m("s3", "user", "next question", 3)]
+        XCTAssertEqual(GeminiWebDirectProtocol.mergeHistory(server: serverWithPrompt, local: local).map(\.id),
+                       ["s1", "s2", "s3", "l4"])
+        // The last server prompt may be an earlier, identical question.
+        let repeated = server + [m("l3", "user", "hi", 10_000, "failed"), m("l4", "bot", "partial", 10_001)]
+        XCTAssertEqual(GeminiWebDirectProtocol.mergeHistory(server: server, local: repeated).map(\.id),
+                       ["s1", "s2", "l3", "l4"])
+        let sameTextWithNoSharedIds = [m("old", "user", "hi", 1), m("oldReply", "bot", "hello", 2),
+                                       m("new", "user", "hi", 10_000, "failed"), m("partial", "bot", "partial", 10_001)]
+        XCTAssertEqual(GeminiWebDirectProtocol.mergeHistory(server: server, local: sameTextWithNoSharedIds).map(\.id),
+                       ["s1", "s2", "new", "partial"])
+        XCTAssertEqual(GeminiWebDirectProtocol.mergeHistory(server: server, local: []).map(\.id), ["s1", "s2"])
+        // A delivered local turn (e.g. another conversation's list) is never carried over.
+        let otherConversation = [m("o1", "user", "unrelated", 9, "sent"), m("o2", "bot", "reply", 10)]
+        XCTAssertEqual(GeminiWebDirectProtocol.mergeHistory(server: server, local: otherConversation).map(\.id), ["s1", "s2"])
+    }
 }
