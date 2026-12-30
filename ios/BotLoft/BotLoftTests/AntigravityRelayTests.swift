@@ -47,6 +47,21 @@ final class AntigravityRelayTests: XCTestCase {
         XCTAssertNil(parser.push(line: ""))
     }
 
+    func testModelsGroupAndUsageDecode() throws {
+        let models = try JSONDecoder().decode([AntigravityRelayModel].self, from: Data("""
+            [{"id":"gemini-4-neon-high","name":"Gemini Neon High"},
+             {"id":"claude-opus-5-5-high","name":"Claude Opus High"}]
+            """.utf8))
+        XCTAssertEqual(models.map(\.group), ["Gemini", "Claude"])
+        XCTAssertEqual(AntigravityRelayModel.defaultId, "gemini-4-neon-high")
+        let usage = try JSONDecoder().decode([AntigravityRelayUsage].self, from: Data("""
+            [{"category":"Gemini","name":"5 hours","percent":"90%","reset_at":"2027-01-01"},
+             {"category":"Claude","name":"Weekly","percent":"75%","reset_at":"2027-01-07"}]
+            """.utf8))
+        XCTAssertEqual(usage.map(\.percent), ["90%", "75%"])
+        XCTAssertEqual(usage[1].resetAt, "2027-01-07")
+    }
+
     @MainActor
     func testNativeRoutingAndNewConversationPreserveOldMessages() throws {
         XCTAssertEqual(PlatformPickDestination.destination(for: .antigravity), .antigravityDirect)
@@ -56,12 +71,23 @@ final class AntigravityRelayTests: XCTestCase {
         let credentials = try AntigravityRelayCredentials(baseURL: "https://relay.invalid", token: "local-test-token")
         XCTAssertTrue(store.completeAntigravityRelaySetup(credentials))
         let old = try XCTUnwrap(store.ensureLocalNativeBot(for: .antigravity))
+        let priorSelections = store.antigravityModelSelections
+        defer { store.antigravityModelSelections = priorSelections }
+        store.antigravityModelSelections = [:]
+        store.antigravityModels = try JSONDecoder().decode([AntigravityRelayModel].self,
+            from: Data("[{\"id\":\"gemini-4-neon-high\",\"name\":\"Gemini\"},{\"id\":\"claude-opus-5-5-high\",\"name\":\"Claude\"}]".utf8))
+        XCTAssertEqual(store.antigravityModel(for: old), "gemini-4-neon-high")
+        store.selectAntigravityModel("claude-opus-5-5-high", for: old)
+        XCTAssertEqual(store.antigravityModel(for: old), "claude-opus-5-5-high")
+        XCTAssertEqual(store.antigravityRoomModel(roomId: "room-1", botId: old.id), "gemini-4-neon-high")
+        XCTAssertEqual(store.antigravityModelSelections["chat:\(old.activeSessionId!)"], "claude-opus-5-5-high")
         XCTAssertEqual(store.status(for: old), .online)
         XCTAssertTrue(store.eligibleRoomBots.contains(where: { $0.id == old.id }))
         store.snapshot.messages[old.id] = [SyncedMessage(id: "prior", botId: old.id,
             accountId: old.activeAccountId, role: "bot", text: "Saved reply", createdAt: 1)]
         let fresh = try XCTUnwrap(store.createNewAntigravityConversation(for: old))
         XCTAssertNotEqual(old.activeSessionId, fresh.activeSessionId)
+        XCTAssertEqual(store.antigravityModel(for: fresh), "gemini-4-neon-high")
         XCTAssertEqual(store.snapshot.messages[old.id]?.first?.text, "Saved reply")
         XCTAssertEqual(store.snapshot.messages[fresh.id], [])
         store.signOutAntigravityRelay()

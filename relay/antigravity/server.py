@@ -2,7 +2,6 @@
 """Authenticated localhost SSE bridge to the user's already-signed-in agy CLI."""
 
 import argparse
-import codecs
 import hmac
 import json
 import os
@@ -21,6 +20,8 @@ from urllib.parse import urlsplit
 IDENTIFIER = re.compile(r"^[a-zA-Z0-9._:-]{1,128}$")
 MAX_BODY = 64 * 1024
 MAX_REPLY = 4 * 1024 * 1024
+EFFORTS = {"none", "low", "medium", "high", "xhigh", "max"}
+MODEL_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 
 
 @dataclass
@@ -29,6 +30,9 @@ class Turn:
     conversation_id: str
     message: str
     agent: str
+    model: str = ""
+    effort: str = ""
+    native_conversation_id: str = ""
     created_at: float = field(default_factory=time.time)
     status: str = "queued"
     text: str = ""
@@ -40,7 +44,7 @@ class Turn:
 
     def stored(self):
         return {key: getattr(self, key) for key in
-                ("id", "conversation_id", "message", "agent", "created_at", "status", "text")}
+                ("id", "conversation_id", "message", "agent", "model", "effort", "native_conversation_id", "created_at", "status", "text")}
 
 
 class Relay:
@@ -58,10 +62,14 @@ class Relay:
         self.cv = threading.Condition(threading.RLock())
         self.conversation_locks = {}
         self.turns = {}
+        self.models_cache = (0, [])
+        self.models_lock = threading.Lock()
         if self.state_file.exists():
             for item in json.loads(self.state_file.read_text(encoding="utf-8")):
                 turn = Turn(**{key: item[key] for key in
-                              ("id", "conversation_id", "message", "agent", "created_at", "status", "text")})
+                              ("id", "conversation_id", "message", "agent", "created_at", "status", "text")},
+                            model=item.get("model", ""), effort=item.get("effort", ""),
+                            native_conversation_id=item.get("native_conversation_id", ""))
                 if turn.status in ("queued", "running"):
                     turn.status = "interrupted"
                 self.turns[turn.id] = turn
@@ -123,33 +131,126 @@ class Relay:
                 self.cv.notify_all()
             return turn
 
-    def _prompt(self, turn):
+    def _cli(self, *args):
+        return subprocess.run([self.binary, *args], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                              timeout=12, check=True, text=True,
+                              env={key: value for key, value in os.environ.items() if key != "RELAY_TOKEN"}).stdout
+
+    def models(self):
+        with self.models_lock:
+            expires, cached = self.models_cache
+            if time.monotonic() < expires:
+                return cached
+            models = []
+            for line in self._cli("models").splitlines():
+                if "\t" not in line:
+                    continue
+                id, name = line.split("\t", 1)
+                if MODEL_ID.fullmatch(id) and name.strip():
+                    models.append({"id": id, "name": name.strip()[:120]})
+            if not models:
+                raise ValueError("agy models returned no usable models")
+            self.models_cache = (time.monotonic() + 600, models)
+            return models
+
+    def usage(self):
+        rows = []
+        for line in self._cli("usage").splitlines():
+            fields = line.split("\t", 3)
+            if len(fields) == 4 and re.fullmatch(r"[0-9]+(?:\.[0-9]+)?%", fields[2].strip()):
+                rows.append({"category": fields[0].strip()[:80], "name": fields[1].strip()[:120],
+                             "percent": fields[2].strip(), "reset_at": fields[3].strip()[:120]})
+        return rows
+
+    def _previous(self, turn):
         with self.cv:
             previous = [item for item in self.turns.values()
                         if item.conversation_id == turn.conversation_id
                         and item.id != turn.id and item.status == "done"
                         and item.created_at <= turn.created_at]
-            previous.sort(key=lambda item: item.created_at)
-            recent = previous[-self.history_limit:] if self.history_limit else []
-        if not recent and not turn.agent:
+        previous.sort(key=lambda item: item.created_at)
+        return previous
+
+    def _prompt(self, turn, previous=None):
+        previous = self._previous(turn) if previous is None else previous
+        recent = previous[-self.history_limit:] if self.history_limit else []
+        if not recent:
             return turn.message
         parts = []
-        if turn.agent:
-            parts.append("Requested agent: " + turn.agent)
         for item in recent:
             parts.extend(("User: " + item.message[-2_000:], "Assistant: " + item.text[-4_000:]))
         parts.append("User: " + turn.message)
         return "\n\n".join(parts)
+
+    def _stream_item(self, turn, line):
+        if not line:
+            return ""
+        try:
+            item = json.loads(line)
+        except ValueError:
+            # Legacy CLI output remains supported if --output-format is ignored.
+            return line + "\n"
+        if not isinstance(item, dict):
+            return ""
+        for source in (item, item.get("data"), item.get("event")):
+            if not isinstance(source, dict):
+                continue
+            nested = source.get("conversation") or source.get("session")
+            sid = (source.get("conversation_id") or source.get("conversationId")
+                   or source.get("session_id") or source.get("sessionId")
+                   or (nested.get("id") if isinstance(nested, dict) else None))
+            if isinstance(sid, str) and IDENTIFIER.fullmatch(sid):
+                turn.native_conversation_id = sid
+        kind = item.get("type")
+        event = item.get("event")
+        if kind == "stream_event" and isinstance(event, dict):
+            item = event
+            kind = event.get("type")
+        if kind in ("content_block_delta", "message_delta"):
+            delta = item.get("delta")
+            if isinstance(delta, dict) and delta.get("type") in (None, "text_delta"):
+                return delta.get("text", "") if isinstance(delta.get("text"), str) else ""
+        if kind in ("delta", "text_delta", "assistant_delta", "text"):
+            delta = item.get("delta")
+            value = delta.get("text") if isinstance(delta, dict) else item.get("text")
+            return value if isinstance(value, str) else ""
+        if kind in ("assistant", "message", "result", "final", "done"):
+            if kind == "message" and item.get("role") not in (None, "assistant"):
+                return ""
+            message = item.get("message") if isinstance(item.get("message"), dict) else item
+            content = message.get("content")
+            if isinstance(content, list):
+                value = "".join(block.get("text", "") for block in content
+                                if isinstance(block, dict) and block.get("type") == "text"
+                                and isinstance(block.get("text"), str))
+            else:
+                value = content if isinstance(content, str) else item.get("result") or item.get("text")
+            if isinstance(value, str) and value.startswith(turn.text):
+                return value[len(turn.text):]
+        return ""
 
     def _run(self, turn, lock):
         with lock:
             with self.cv:
                 if turn.status == "cancelled":
                     return
+            previous = self._previous(turn)
+            native = previous[-1].native_conversation_id if previous else ""
+            args = [self.binary, "-p", turn.message if native else self._prompt(turn, previous),
+                    "--output-format", "stream-json"]
+            if native:
+                args.extend(("--conversation", native))
+                turn.native_conversation_id = native
+            if turn.model:
+                args.extend(("--model", turn.model))
+            if turn.effort:
+                args.extend(("--effort", turn.effort))
+            if turn.agent:
+                args.extend(("--agent", turn.agent))
             try:
                 process = subprocess.Popen(
-                    [self.binary, "-p", self._prompt(turn)], stdin=subprocess.DEVNULL,
-                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     bufsize=0, start_new_session=True,
                     env={key: value for key, value in os.environ.items() if key != "RELAY_TOKEN"},
                 )
@@ -174,33 +275,30 @@ class Relay:
             watchdog = threading.Timer(self.timeout, expire)
             watchdog.daemon = True
             watchdog.start()
-            decoder = codecs.getincrementaldecoder("utf-8")("replace")
             try:
                 while True:
-                    chunk = os.read(process.stdout.fileno(), 4096)
-                    if not chunk:
+                    line = process.stdout.readline(MAX_BODY + 1)
+                    if not line:
                         break
-                    text = decoder.decode(chunk)
                     with self.cv:
                         if turn.status != "running":
                             continue
-                        if len(turn.text.encode("utf-8")) + len(chunk) > MAX_REPLY:
+                        if len(line) > MAX_BODY:
                             turn.timed_out = True
                             self._terminate(process)
                             continue
-                        turn.text += text
-                        turn.events.append(("delta", {"id": turn.id, "text": text}))
+                        delta = self._stream_item(turn, line.decode("utf-8", "replace").rstrip("\r\n"))
+                        if delta:
+                            if len(turn.text.encode("utf-8")) + len(delta.encode("utf-8")) > MAX_REPLY:
+                                turn.timed_out = True
+                                self._terminate(process)
+                                continue
+                            turn.text += delta
+                            turn.events.append(("delta", {"id": turn.id, "text": delta}))
                         if time.monotonic() - turn.last_saved_at >= 1:
                             self._save_locked()
                             turn.last_saved_at = time.monotonic()
                         self.cv.notify_all()
-                remaining = decoder.decode(b"", final=True)
-                if remaining:
-                    with self.cv:
-                        if turn.status == "running":
-                            turn.text += remaining
-                            turn.events.append(("delta", {"id": turn.id, "text": remaining}))
-                            self.cv.notify_all()
                 code = process.wait()
                 self._finish(turn, "done" if code == 0 and not turn.timed_out else "error")
             finally:
@@ -249,6 +347,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"status": "ok"})
         if not self._authorized():
             return
+        if path in ("/v1/models", "/v1/usage"):
+            try:
+                return self._json(200, {"models": self.relay.models()} if path == "/v1/models"
+                                  else {"usage": self.relay.usage()})
+            except (OSError, subprocess.SubprocessError, ValueError):
+                return self._json(502, {"error": "agy command failed"})
         if path.startswith("/v1/chat/"):
             id = path[len("/v1/chat/"):]
             if not IDENTIFIER.fullmatch(id):
@@ -285,13 +389,26 @@ class Handler(BaseHTTPRequestHandler):
             conversation_id = body.get("conversation_id")
             message = body.get("message")
             agent = body.get("agent") or ""
+            model = body.get("model") or ""
+            effort = body.get("effort") or ""
             if not isinstance(id, str) or not IDENTIFIER.fullmatch(id) or not isinstance(conversation_id, str) or not IDENTIFIER.fullmatch(conversation_id):
                 raise ValueError("invalid id")
             if not isinstance(message, str) or not message.strip() or len(message) > 20_000 or not isinstance(agent, str) or len(agent) > 80:
                 raise ValueError("invalid message or agent")
+            if not isinstance(model, str) or (model and not MODEL_ID.fullmatch(model)):
+                raise ValueError("invalid model")
+            if not isinstance(effort, str) or (effort and effort not in EFFORTS):
+                raise ValueError("invalid effort")
         except (ValueError, TypeError, AttributeError, json.JSONDecodeError):
             return self._json(400, {"error": "invalid request"})
-        turn = Turn(id=id, conversation_id=conversation_id, message=message, agent=agent, subscribers=1)
+        if model:
+            try:
+                if model not in {entry["id"] for entry in self.relay.models()}:
+                    return self._json(400, {"error": "unknown model"})
+            except (OSError, subprocess.SubprocessError, ValueError):
+                return self._json(502, {"error": "agy models unavailable"})
+        turn = Turn(id=id, conversation_id=conversation_id, message=message, agent=agent,
+                    model=model, effort=effort, subscribers=1)
         try:
             self.relay.submit(turn)
         except ValueError:

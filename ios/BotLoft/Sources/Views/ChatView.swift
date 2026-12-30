@@ -469,9 +469,11 @@ struct ChatView: View {
                 }
             }
             .task(id: "\(bot.id)-\(isDirectAntigravity)-\(store.isAntigravityRelaySignedIn)") {
-                if isDirectAntigravity && store.isAntigravityRelaySignedIn,
-                   store.antigravityPendingByBotId[bot.id] != nil {
-                    await store.reconcileAntigravityTurn(for: bot)
+                if isDirectAntigravity && store.isAntigravityRelaySignedIn {
+                    if store.antigravityModels.isEmpty { await store.refreshAntigravityModels() }
+                    if store.antigravityPendingByBotId[bot.id] != nil {
+                        await store.reconcileAntigravityTurn(for: bot)
+                    }
                 }
             }
             .task(id: "\(bot.id)-\(bot.activeSessionId ?? "")-\(isDirectDot)-\(store.isDotDirectSignedIn)-\(store.selectedDotModelId)") {
@@ -718,6 +720,7 @@ struct ChatView: View {
             let showSwitcherPill = (store.isMuseDirectActive(for: bot) && store.isMuseDirectSignedIn)
                 || (store.isDotDirectActive(for: bot) && store.isDotDirectSignedIn)
                 || (store.isCueDirectActive(for: bot) && store.isCueDirectSignedIn)
+                || (store.isAntigravityRelayActive(for: bot) && store.isAntigravityRelaySignedIn)
                 || (store.isGeminiWebDirectActive(for: bot) && store.isGeminiWebDirectSignedIn)
 
             if showSwitcherPill {
@@ -789,9 +792,49 @@ struct ChatView: View {
             dotDirectControlsBar(for: bot)
         } else if store.isCueDirectActive(for: bot) {
             cueDirectAgentMenu
+        } else if store.isAntigravityRelayActive(for: bot) {
+            antigravityModelMenu(for: bot)
         } else {
             geminiWebDirectControlsBar(for: bot)
         }
+    }
+
+    private func antigravityModelMenu(for bot: SyncedBot) -> some View {
+        let selected = store.antigravityModel(for: bot)
+        let title = store.antigravityModels.first(where: { $0.id == selected })?.name ?? selected
+        return Menu {
+            ForEach(["Gemini", "Claude", "Other"], id: \.self) { group in
+                if store.antigravityModels.contains(where: { $0.group == group }) {
+                    Section(group) {
+                        ForEach(store.antigravityModels.filter { $0.group == group }) { model in
+                            Button {
+                                store.selectAntigravityModel(model.id, for: bot)
+                            } label: {
+                                if selected == model.id {
+                                    Label(model.name, systemImage: "checkmark")
+                                } else {
+                                    Text(model.name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Button("Refresh models", systemImage: "arrow.clockwise") {
+                Task { await store.refreshAntigravityModels() }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .font(ArkFont.medium(11))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 11)
+            .frame(height: 36)
+            .liquidGlassCapsule(interactive: true)
+        }
+        .accessibilityLabel("Select Antigravity model")
     }
 
     private var cueDirectAgentMenu: some View {

@@ -10,6 +10,58 @@ extension BotLoftStore {
         bot.platformId == .antigravity && !bot.isStandaloneWeb
     }
 
+    public func antigravityModel(for bot: SyncedBot) -> String {
+        antigravityModelSelections["chat:\(bot.activeSessionId ?? bot.id)"] ?? AntigravityRelayModel.defaultId
+    }
+
+    public func selectAntigravityModel(_ model: String, for bot: SyncedBot) {
+        guard isAntigravityRelayActive(for: bot), antigravityModels.contains(where: { $0.id == model }) else { return }
+        antigravityModelSelections["chat:\(bot.activeSessionId ?? bot.id)"] = model
+    }
+
+    public func antigravityRoomModel(roomId: String, botId: String) -> String {
+        antigravityModelSelections["room:\(roomId):\(botId)"] ?? AntigravityRelayModel.defaultId
+    }
+
+    public func selectAntigravityRoomModel(_ model: String, roomId: String, botId: String) {
+        guard antigravityModels.contains(where: { $0.id == model }),
+              snapshot.collaborationRooms.contains(where: { room in
+                  room.id == roomId && room.members.contains(where: { $0.botId == botId })
+              }) else { return }
+        antigravityModelSelections["room:\(roomId):\(botId)"] = model
+    }
+
+    public func refreshAntigravityModels() async {
+        guard let credentials = antigravityRelayCredentials, !antigravityModelsLoading else { return }
+        antigravityModelsLoading = true
+        defer { antigravityModelsLoading = false }
+        do {
+            let models = try await AntigravityRelayClient.shared.models(credentials: credentials)
+            guard credentials == antigravityRelayCredentials else { return }
+            antigravityModels = models
+            antigravityRelayStatusError = nil
+        } catch {
+            guard credentials == antigravityRelayCredentials else { return }
+            antigravityRelayStatusError = error.localizedDescription
+            if case AntigravityRelayError.unauthorized = error { antigravityRelayAuthExpired = true }
+        }
+    }
+
+    public func refreshAntigravityUsage() async {
+        guard let credentials = antigravityRelayCredentials, !antigravityUsageLoading else { return }
+        antigravityUsageLoading = true
+        defer { antigravityUsageLoading = false }
+        do {
+            let usage = try await AntigravityRelayClient.shared.usage(credentials: credentials)
+            guard credentials == antigravityRelayCredentials else { return }
+            antigravityUsage = usage
+        } catch {
+            guard credentials == antigravityRelayCredentials else { return }
+            antigravityRelayStatusError = error.localizedDescription
+            if case AntigravityRelayError.unauthorized = error { antigravityRelayAuthExpired = true }
+        }
+    }
+
     func persistAntigravityPending() {
         if let data = try? JSONEncoder().encode(antigravityPendingByBotId) {
             UserDefaults.standard.set(data, forKey: Self.antigravityPendingKey)
@@ -27,6 +79,8 @@ extension BotLoftStore {
             persistAntigravityPending()
         }
         antigravityRelayCredentials = credentials
+        antigravityModels = []
+        antigravityUsage = []
         antigravityRelayAuthExpired = false
         antigravityRelayStatusError = nil
         ensureNativeAntigravityBot()
@@ -47,6 +101,8 @@ extension BotLoftStore {
         antigravityPendingByBotId.removeAll()
         persistAntigravityPending()
         antigravityRelayCredentials = nil
+        antigravityModels = []
+        antigravityUsage = []
         antigravityRelayAuthExpired = false
         antigravityRelayStatusError = nil
         if var account = snapshot.accounts["acc_ios_antigravity_relay"] {
@@ -223,12 +279,13 @@ extension BotLoftStore {
         flushCacheToDisk()
         let createdAt = Date().timeIntervalSince1970 * 1000
         let agent = antigravityRelayAgent
+        let model = antigravityModel(for: bot)
         let task = Task { [weak self] in
             guard let self else { return }
             do {
                 let final = try await AntigravityRelayClient.shared.send(
                     credentials: credentials, conversationId: conversationId, turnId: turnId,
-                    text: text, agent: agent.isEmpty ? nil : agent
+                    text: text, agent: agent.isEmpty ? nil : agent, model: model
                 ) { [weak self] partial in
                     await MainActor.run {
                         guard let self, self.antigravityRelayGeneration[botId] == generation else { return }

@@ -370,6 +370,12 @@ struct RoomChatView: View {
                 .background(ArkTheme.canvas.ignoresSafeArea())
             }
         }
+        .task(id: "\(roomId)-\(room?.members.filter { $0.platform == .antigravity }.count ?? 0)") {
+            if room?.members.contains(where: { $0.platform == .antigravity }) == true,
+               store.antigravityModels.isEmpty {
+                await store.refreshAntigravityModels()
+            }
+        }
         .sheet(isPresented: $showInspector) {
             if let room {
                 RoomInspectorSheet(
@@ -388,6 +394,18 @@ struct RoomChatView: View {
                         onBack()
                     } : nil,
                     addableBots: store.addableRoomBots(roomId: room.id),
+                    antigravityModels: store.antigravityModels,
+                    antigravityMemberIds: Set(room.members.compactMap { member in
+                        guard let bot = store.snapshot.bots.first(where: { $0.id == member.botId }),
+                              store.isAntigravityRelayActive(for: bot) else { return nil }
+                        return member.botId
+                    }),
+                    antigravityModelForMember: { member in
+                        store.antigravityRoomModel(roomId: room.id, botId: member.botId)
+                    },
+                    onAntigravityModel: { member, model in
+                        store.selectAntigravityRoomModel(model, roomId: room.id, botId: member.botId)
+                    },
                     onAddMember: room.isLocalRoom ? { bot in
                         store.addLocalRoomMember(roomId: room.id, botId: bot.id)
                     } : nil,
@@ -880,6 +898,10 @@ private struct RoomInspectorSheet: View {
     var onClearMessages: (() -> Void)? = nil
     var onDeleteRoom: (() -> Void)? = nil
     var addableBots: [SyncedBot] = []
+    var antigravityModels: [AntigravityRelayModel] = []
+    var antigravityMemberIds: Set<String> = []
+    var antigravityModelForMember: ((SyncedRoomMember) -> String)? = nil
+    var onAntigravityModel: ((SyncedRoomMember, String) -> Void)? = nil
     var onAddMember: ((SyncedBot) -> Void)? = nil
     var onRemoveMember: ((SyncedRoomMember) -> Void)? = nil
     var onRetryMember: ((SyncedRoomMember) -> Void)? = nil
@@ -911,6 +933,33 @@ private struct RoomInspectorSheet: View {
                                     .lineLimit(1)
                             }
                             Spacer()
+                            if antigravityMemberIds.contains(member.botId),
+                               let selected = antigravityModelForMember?(member), let onAntigravityModel {
+                                Menu {
+                                    ForEach(["Gemini", "Claude", "Other"], id: \.self) { group in
+                                        if antigravityModels.contains(where: { $0.group == group }) {
+                                            Section(group) {
+                                                ForEach(antigravityModels.filter { $0.group == group }) { model in
+                                                    Button {
+                                                        onAntigravityModel(member, model.id)
+                                                    } label: {
+                                                        if selected == model.id {
+                                                            Label(model.name, systemImage: "checkmark")
+                                                        } else {
+                                                            Text(model.name)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                } label: {
+                                    Text(antigravityModels.first(where: { $0.id == selected })?.name ?? selected)
+                                        .font(ArkFont.medium(10)).lineLimit(1)
+                                }
+                                .disabled(room.running)
+                                .accessibilityLabel("Select Antigravity member model")
+                            }
                             if member.state == "working", let onStopMember {
                                 Button(String(localized: "Room.Member.Stop", defaultValue: "Stop")) {
                                     onStopMember(member)

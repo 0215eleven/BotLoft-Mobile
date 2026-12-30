@@ -9,6 +9,7 @@ public struct LocalRoomDirectContext: Sendable {
     public let cueSessions: [String: String]
     public let antigravityCredentials: AntigravityRelayCredentials?
     public let antigravityAgent: String?
+    public let antigravityRoomModels: [String: String]
     public let dotCredentials: DotDirectCredentials?
     public let dotModelId: String
     public let dotProfile: DotDirectProfile?
@@ -26,6 +27,7 @@ public struct LocalRoomDirectContext: Sendable {
         cueSessions: [String: String] = [:],
         antigravityCredentials: AntigravityRelayCredentials? = nil,
         antigravityAgent: String? = nil,
+        antigravityRoomModels: [String: String] = [:],
         dotCredentials: DotDirectCredentials?,
         dotModelId: String,
         dotProfile: DotDirectProfile?,
@@ -40,6 +42,7 @@ public struct LocalRoomDirectContext: Sendable {
         self.cueSessions = cueSessions
         self.antigravityCredentials = antigravityCredentials
         self.antigravityAgent = antigravityAgent
+        self.antigravityRoomModels = antigravityRoomModels
         self.dotCredentials = dotCredentials
         self.dotModelId = dotModelId
         self.dotProfile = dotProfile
@@ -886,7 +889,9 @@ public enum LocalRoomOrchestrator {
             do {
                 text = try await AntigravityRelayClient.shared.send(
                     credentials: credentials, conversationId: conversation, turnId: turnId,
-                    text: prompt, agent: context.antigravityAgent, onPartial: onPartialText
+                    text: prompt, agent: context.antigravityAgent,
+                    model: context.antigravityRoomModels[member.botId] ?? AntigravityRelayModel.defaultId,
+                    onPartial: onPartialText
                 )
             } catch {
                 if Task.isCancelled { throw CancellationError() }

@@ -752,6 +752,28 @@ struct SyncSettingsView: View {
                     }
                     Spacer(minLength: 4)
                 }
+                if signedIn {
+                    HStack(spacing: 6) {
+                        Text("Usage & quota")
+                            .font(ArkFont.semibold(11.5)).foregroundStyle(.secondary)
+                        Spacer()
+                        Button {
+                            Task { await store.refreshAntigravityUsage() }
+                        } label: {
+                            if store.antigravityUsageLoading { ProgressView().controlSize(.mini) }
+                            else { Image(systemName: "arrow.clockwise").font(.system(size: 11)) }
+                        }
+                        .disabled(store.antigravityUsageLoading)
+                        .accessibilityLabel("Refresh Antigravity usage")
+                    }
+                    ForEach(store.antigravityUsage, id: \.self) { item in
+                        Text("\(item.category) · \(item.name): \(item.percent) · resets \(item.resetAt)")
+                            .font(ArkFont.mono(10.5)).foregroundStyle(.secondary)
+                    }
+                    if store.antigravityUsage.isEmpty && !store.antigravityUsageLoading {
+                        Text("Usage unavailable").font(ArkFont.regular(11)).foregroundStyle(.secondary)
+                    }
+                }
                 if let error = store.antigravityRelayStatusError, !error.isEmpty {
                     Text(error).font(ArkFont.regular(11)).foregroundStyle(ArkTheme.amber)
                 }
@@ -774,6 +796,9 @@ struct SyncSettingsView: View {
             }
             .padding(14)
             .liquidGlassCard(cornerRadius: 20)
+        }
+        .task(id: signedIn) {
+            if signedIn { await store.refreshAntigravityUsage() }
         }
     }
 

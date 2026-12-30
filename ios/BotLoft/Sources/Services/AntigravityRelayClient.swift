@@ -39,6 +39,28 @@ public enum AntigravityRelayError: LocalizedError {
     }
 }
 
+public struct AntigravityRelayModel: Decodable, Sendable, Equatable, Identifiable {
+    public static let defaultId = "gemini-4-neon-high"
+    public let id: String
+    public let name: String
+    public var group: String {
+        if id.hasPrefix("gemini-") { return "Gemini" }
+        if id.hasPrefix("claude-") { return "Claude" }
+        return "Other"
+    }
+}
+
+public struct AntigravityRelayUsage: Decodable, Sendable, Hashable {
+    public let category: String
+    public let name: String
+    public let percent: String
+    public let resetAt: String
+    enum CodingKeys: String, CodingKey {
+        case category, name, percent
+        case resetAt = "reset_at"
+    }
+}
+
 public struct AntigravityRelayReadback: Decodable, Sendable {
     public let id: String
     public let conversationId: String
@@ -137,14 +159,31 @@ public actor AntigravityRelayClient {
         guard probe?["error"] == "not found" else { throw AntigravityRelayError.invalidResponse }
     }
 
+    public func models(credentials: AntigravityRelayCredentials) async throws -> [AntigravityRelayModel] {
+        let (data, response) = try await session.data(for: request(credentials, path: "/v1/models"))
+        try checked(response)
+        return try JSONDecoder().decode(ModelsResponse.self, from: data).models
+    }
+
+    public func usage(credentials: AntigravityRelayCredentials) async throws -> [AntigravityRelayUsage] {
+        let (data, response) = try await session.data(for: request(credentials, path: "/v1/usage"))
+        try checked(response)
+        return try JSONDecoder().decode(UsageResponse.self, from: data).usage
+    }
+
+    private struct ModelsResponse: Decodable { let models: [AntigravityRelayModel] }
+    private struct UsageResponse: Decodable { let usage: [AntigravityRelayUsage] }
+
     public func send(credentials: AntigravityRelayCredentials, conversationId: String, turnId: String,
-                     text: String, agent: String? = nil,
+                     text: String, agent: String? = nil, model: String? = nil, effort: String? = nil,
                      onPartial: @escaping @Sendable (String) async -> Void) async throws -> String {
         var request = try request(credentials, path: "/v1/chat", method: "POST")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body = ["id": turnId, "conversation_id": conversationId, "message": text]
         if let agent, !agent.isEmpty { body["agent"] = agent }
+        if let model, !model.isEmpty { body["model"] = model }
+        if let effort, !effort.isEmpty { body["effort"] = effort }
         request.httpBody = try JSONEncoder().encode(body)
         let (bytes, response) = try await session.bytes(for: request)
         try checked(response)

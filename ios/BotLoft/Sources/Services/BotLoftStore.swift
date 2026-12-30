@@ -149,6 +149,14 @@ public final class BotLoftStore {
     public var antigravityRelayAgent: String = UserDefaults.standard.string(forKey: "botloft.agrelay.agent.v1") ?? "" {
         didSet { UserDefaults.standard.set(antigravityRelayAgent, forKey: "botloft.agrelay.agent.v1") }
     }
+    public var antigravityModels: [AntigravityRelayModel] = []
+    public var antigravityUsage: [AntigravityRelayUsage] = []
+    public var antigravityModelsLoading = false
+    public var antigravityUsageLoading = false
+    public var antigravityModelSelections: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "botloft.agrelay.models.v1") as? [String: String] ?? [:] {
+        didSet { UserDefaults.standard.set(antigravityModelSelections, forKey: "botloft.agrelay.models.v1") }
+    }
     struct AntigravityPending: Codable {
         let turnId: String
         let conversationId: String
