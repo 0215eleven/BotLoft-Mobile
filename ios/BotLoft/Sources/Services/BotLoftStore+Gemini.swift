@@ -38,7 +38,8 @@ extension BotLoftStore {
      func startGeminiWebKeepalive() {
         geminiWebKeepaliveTask?.cancel()
         geminiWebKeepaliveTask = nil
-        guard isGeminiWebDirectSignedIn else { return }
+        guard isGeminiWebDirectSignedIn, isWorkspaceLoaded, geminiWebKeepaliveHandlerReady,
+              UIApplication.shared.applicationState == .active else { return }
         geminiWebKeepaliveTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let credentials = self?.geminiWebDirectCredentials,
@@ -51,6 +52,11 @@ extension BotLoftStore {
         }
     }
 
+    func pauseGeminiWebKeepalive() {
+        geminiWebKeepaliveTask?.cancel()
+        geminiWebKeepaliveTask = nil
+    }
+
     public func signOutGeminiWebDirect() {
         for (_, task) in geminiWebDirectTasks {
             task.cancel()
@@ -60,6 +66,7 @@ extension BotLoftStore {
             bumpGeminiWebDirectGeneration(for: botId)
         }
         geminiWebDirectTasks.removeAll()
+        for botId in allBotIds { pendingDeltas.removeValue(forKey: botId) }
         geminiWebKeepaliveTask?.cancel()
         geminiWebKeepaliveTask = nil
         geminiWebDirectCredentials = nil
@@ -179,6 +186,7 @@ extension BotLoftStore {
 
     public func startNewGeminiWebConversation(for bot: SyncedBot) {
         guard isGeminiWebDirectActive(for: bot) else { return }
+        pendingDeltas.removeValue(forKey: bot.id)
         bumpGeminiWebDirectGeneration(for: bot.id)
         geminiWebDirectTasks.removeValue(forKey: bot.id)?.cancel()
         typingByBotId[bot.id] = false
@@ -265,6 +273,7 @@ extension BotLoftStore {
             return
         }
 
+        pendingDeltas.removeValue(forKey: bot.id)
         let generation = bumpGeminiWebDirectGeneration(for: bot.id)
         geminiWebDirectTasks.removeValue(forKey: bot.id)?.cancel()
 
@@ -315,7 +324,7 @@ extension BotLoftStore {
                             tools: partial.tools.isEmpty ? nil : partial.tools,
                             media: partial.media.isEmpty ? nil : partial.media
                         )
-                        self.appendOrUpdateMessage(botId: botId, message: msg)
+                        self.enqueueChatPartial(botId: botId, message: msg)
                     }
                 }
 
@@ -331,6 +340,7 @@ extension BotLoftStore {
                 }
                 guard (self.geminiWebDirectGeneration[botId] ?? 0) == generation else { return }
 
+                self.pendingDeltas.removeValue(forKey: botId)
                 self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "sent", error: nil)
                 let finalMsg = SyncedMessage(
                     id: finalSnap.candidateId.isEmpty ? replyId : finalSnap.candidateId,

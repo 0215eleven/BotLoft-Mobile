@@ -42,7 +42,11 @@ struct BotLoftApp: App {
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     if newPhase == .background {
+                        store.pauseGeminiWebKeepalive()
+                        WebBotSessionPool.shared.releaseInactiveSessions()
                         store.flushCacheToDisk()
+                    } else if newPhase == .active {
+                        store.startGeminiWebKeepalive()
                     }
                 }
         }

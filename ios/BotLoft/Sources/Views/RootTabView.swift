@@ -43,6 +43,7 @@ enum PlatformPickDestination: Equatable {
 /// bar, so no tab bar ever covers the composer.
 struct RootTabView: View {
     @Bindable var store: BotLoftStore
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var drawerOpen = false
     @State private var drawerSegment: BotLoftTab = .chats
@@ -115,7 +116,10 @@ struct RootTabView: View {
             autoOpenInitialChatIfNeeded()
         }
         .task {
-            try? await Task.sleep(nanoseconds: 450_000_000)
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            guard !Task.isCancelled, scenePhase == .active,
+                  let current = activeChatBotId,
+                  store.visibleBots.contains(where: { $0.id == current && $0.isStandaloneWeb }) else { return }
             WebBotSessionPool.shared.prewarm(
                 bots: store.visibleBots,
                 activeBotId: activeChatBotId,

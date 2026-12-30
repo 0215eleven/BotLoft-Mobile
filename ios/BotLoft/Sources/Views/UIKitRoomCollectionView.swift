@@ -107,6 +107,28 @@ struct UIKitRoomCollectionView: UIViewRepresentable {
                 container?.setJumpButtonVisible(false, animated: false)
             }
 
+            if !switchedRoom, let previousRoom = currentRoom,
+               previousRoom.messages == room.messages,
+               previousRoom.members == room.members,
+               previousRoom.running == room.running,
+               previousRoom.speaker == room.speaker,
+               let live = room.liveReply, !live.text.isEmpty,
+               currentRowIds.last == .liveReply {
+                let changed = currentLiveReply != live
+                currentRoom = room
+                currentLiveReply = live
+                if changed, let indexPath = dataSource.indexPath(for: .liveReply),
+                   let cell = collectionView.cellForItem(at: indexPath) as? RoomMessageCell {
+                    UIView.performWithoutAnimation {
+                        cell.configure(message: live, members: room.members)
+                        collectionView.collectionViewLayout.invalidateLayout()
+                        collectionView.layoutIfNeeded()
+                    }
+                    if isPinnedToBottom { scrollToBottom(animated: false) }
+                }
+                return
+            }
+
             let previousMap = currentMessagesById
             let previousLive = currentLiveReply
             let previousSpeaker = currentRoom?.speaker

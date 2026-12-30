@@ -250,3 +250,35 @@ final class CueSingleConversationTests: XCTestCase {
         XCTAssertTrue(store.visibleCueHistory(remote, sessionId: "eek-session").isEmpty)
     }
 }
+
+@MainActor
+final class NativeStreamBatchingTests: XCTestCase {
+    func testPartialsCoalesceAndFinalMessageWinsPendingFlush() {
+        let store = BotLoftStore()
+        let botId = "batch-test"
+        let initial = SyncedMessage(id: "reply", botId: botId, accountId: "acc", role: "bot", text: "A", createdAt: 1)
+        var second = initial
+        second.text = "AB"
+        var final = initial
+        final.text = "ABC"
+        store.enqueueChatPartial(botId: botId, message: initial)
+        store.enqueueChatPartial(botId: botId, message: second)
+        XCTAssertNil(store.snapshot.messages[botId])
+        XCTAssertEqual(store.pendingDeltas[botId]?.text, "AB")
+        store.appendOrUpdateMessage(botId: botId, message: final)
+        store.flushPendingDeltas()
+        XCTAssertEqual(store.snapshot.messages[botId]?.map(\.text), ["ABC"])
+        XCTAssertNil(store.pendingDeltas[botId])
+    }
+
+    func testStopFlushesLastNativePartialWithoutStaleOverwrite() {
+        let store = BotLoftStore()
+        let bot = SyncedBot(id: "batch-cue", platformId: .cue, name: "Cue", groupId: "grp", activeAccountId: "acc")
+        let partial = SyncedMessage(id: "reply", botId: bot.id, accountId: "acc", role: "bot", text: "partial", createdAt: 1)
+        store.enqueueChatPartial(botId: bot.id, message: partial)
+        store.stopGeneration(for: bot)
+        XCTAssertEqual(store.snapshot.messages[bot.id]?.first?.text, "partial")
+        store.flushPendingDeltas()
+        XCTAssertEqual(store.snapshot.messages[bot.id]?.count, 1)
+    }
+}

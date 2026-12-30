@@ -12,6 +12,16 @@ extension BotLoftStore {
         }
     }
 
+    func enqueueChatPartial(botId: String, message: SyncedMessage) {
+        pendingDeltas[botId] = message
+        scheduleDeltaFlush()
+    }
+
+    func flushPendingChatPartial(botId: String) {
+        guard let message = pendingDeltas.removeValue(forKey: botId) else { return }
+        appendOrUpdateMessage(botId: botId, message: message)
+    }
+
      func flushPendingDeltas() {
         deltaFlushTask = nil
         guard !pendingDeltas.isEmpty else { return }
@@ -25,6 +35,7 @@ extension BotLoftStore {
     // MARK: - Local Cache & Notifications
 
      func appendOrUpdateMessage(botId: String, message: SyncedMessage) {
+        if pendingDeltas[botId]?.id == message.id { pendingDeltas.removeValue(forKey: botId) }
         var list = snapshot.messages[botId] ?? []
         if let idx = list.firstIndex(where: { $0.id == message.id }) {
             guard list[idx] != message else { return }
@@ -83,11 +94,11 @@ extension BotLoftStore {
      func writeWorkspaceToDisk(underBackgroundTask: Bool = false) {
         cacheSaveRevision &+= 1
         let revision = cacheSaveRevision
-        let payload = snapshot.withoutLocalRelayMessages
+        let payload = snapshot
         let store = diskStore
         let backgroundTask = underBackgroundTask ? BackgroundTaskGuard.begin(name: "BotLoft.saveWorkspace") : nil
         Task.detached(priority: underBackgroundTask ? .userInitiated : .utility) {
-            await store.save(payload, revision: revision)
+            await store.save(payload.withoutLocalRelayMessages, revision: revision)
             await backgroundTask?.end()
         }
     }
@@ -99,7 +110,11 @@ extension BotLoftStore {
             snapshot = loaded
         }
         isWorkspaceLoaded = true
-        if cueDirectCredentials != nil { ensureNativeCueBots() }
+        if geminiWebKeepaliveHandlerReady { startGeminiWebKeepalive() }
+        if cueDirectCredentials != nil {
+            ensureNativeCueBots()
+            Task { [weak self] in await self?.refreshCueAgents() }
+        }
         for botId in cuePendingByBotId.keys { scheduleCueReconciliation(botId: botId) }
         cleanUpRetiredGeminiOAuth()
     }

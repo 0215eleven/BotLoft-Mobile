@@ -88,6 +88,17 @@ final class WebSiteProfileTests: XCTestCase {
         )
     }
 
+    func testBackgroundEvictionKeepsActiveAndRoomProtectedWebViews() {
+        let order = ["idle-a", "room-member", "active", "idle-b"]
+        XCTAssertEqual(WebPoolPlanner.inactiveEvictionIds(
+            accessOrder: order, activeBotId: "active", protectedBotIds: ["room-member"],
+            eligibleBotIds: ["idle-a", "room-member", "active", "idle-b"]
+        ), ["idle-a", "idle-b"])
+        XCTAssertEqual(WebPoolPlanner.inactiveEvictionIds(
+            accessOrder: order, activeBotId: nil, protectedBotIds: [], eligibleBotIds: ["idle-a"]
+        ), ["idle-a"])
+    }
+
     // MARK: - Helpers
 
     private func makeWebBot(id: String, platform: PlatformId, pinned: Bool) -> SyncedBot {

@@ -303,3 +303,50 @@ final class EncryptedWorkspaceBackupTests: XCTestCase {
     }
 
 }
+
+final class LargeWorkspacePerformanceTests: XCTestCase {
+    private func largeSnapshot() -> WorkspaceSnapshot {
+        var snapshot = WorkspaceSnapshot.empty
+        for bot in 0..<4 {
+            let botId = "bot-\(bot)"
+            snapshot.messages[botId] = (0..<2_000).map { index in
+                SyncedMessage(id: "\(botId)-\(index)", botId: botId, accountId: "acc", role: "bot",
+                              text: "History line \(index) with Markdown **bold** and emoji 🌿", createdAt: Double(index))
+            }
+        }
+        snapshot.rooms = (0..<3).map { index in
+            SyncedRoom(id: "room-\(index)", title: "Group \(index)",
+                       messages: (0..<150).map { turn in
+                           SyncedRoomMessage(id: "r-\(index)-\(turn)", author: "Cue",
+                                             text: "Room reply \(turn)", createdAt: Double(turn))
+                       })
+        }
+        return snapshot
+    }
+
+    func testLargeWorkspaceDecodeBenchmark() throws {
+        let data = try JSONEncoder().encode(largeSnapshot())
+        measure {
+            let decoded = try! JSONDecoder().decode(WorkspaceSnapshot.self, from: data)
+            XCTAssertEqual(decoded.messages.count, 4)
+            XCTAssertEqual(decoded.rooms?.first?.messages.count, 150)
+        }
+    }
+
+    func testLargeWorkspaceSaveOnlyWritesChangedConversation() async {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = WorkspaceDiskStore(directory: root)
+        var snapshot = largeSnapshot()
+        let initial = await store.save(snapshot, revision: 1)
+        XCTAssertEqual(initial.chatsWritten, 4)
+        XCTAssertEqual(initial.roomsWritten, 3)
+        snapshot.messages["bot-0"]?.append(SyncedMessage(id: "extra", botId: "bot-0", accountId: "acc",
+                                                           role: "bot", text: "latest", createdAt: 2_001))
+        let changed = await store.save(snapshot, revision: 2)
+        XCTAssertEqual(changed, WorkspaceDiskStore.SaveStats(chatsWritten: 1, roomsWritten: 0, indexWritten: false))
+        let reloaded = await WorkspaceDiskStore(directory: root).load()
+        XCTAssertEqual(reloaded?.messages["bot-0"]?.last?.text, "latest")
+        XCTAssertEqual(reloaded?.messages["bot-1"]?.count, 2_000)
+    }
+}

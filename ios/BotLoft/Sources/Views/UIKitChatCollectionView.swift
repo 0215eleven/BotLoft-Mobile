@@ -43,6 +43,27 @@ struct UIKitChatCollectionView: UIViewRepresentable {
         case typing
     }
 
+    enum StreamingUpdate {
+        case unchanged
+        case last(SyncedMessage)
+        case fullDiff
+    }
+
+    static func streamingUpdate(messages: [SyncedMessage], rowIds: [ChatRowID],
+                                previousById: [String: SyncedMessage], isTyping: Bool) -> StreamingUpdate {
+        guard !messages.isEmpty, rowIds.count == messages.count + (isTyping ? 1 : 0),
+              !isTyping || rowIds.last == .typing else { return .fullDiff }
+        for index in 0..<messages.count - 1 {
+            let message = messages[index]
+            guard rowIds[index] == .message(message.id), previousById[message.id] == message else {
+                return .fullDiff
+            }
+        }
+        let last = messages[messages.count - 1]
+        guard rowIds[messages.count - 1] == .message(last.id) else { return .fullDiff }
+        return previousById[last.id] == last ? .unchanged : .last(last)
+    }
+
     // MARK: - Coordinator
 
     @MainActor
@@ -164,6 +185,31 @@ struct UIKitChatCollectionView: UIViewRepresentable {
             let botHeaderChanged = (currentBot != bot || currentBotStatus != botStatus)
             currentBot = bot
             currentBotStatus = botStatus
+
+            if !switchedBot {
+                switch UIKitChatCollectionView.streamingUpdate(
+                    messages: messages, rowIds: currentRowIds,
+                    previousById: currentMessagesById, isTyping: isTyping
+                ) {
+                case .unchanged:
+                    return
+                case .last(let updated):
+                    currentMessagesById[updated.id] = updated
+                    if let indexPath = dataSource.indexPath(for: .message(updated.id)),
+                       let cell = collectionView.cellForItem(at: indexPath) as? ChatMessageCell {
+                        UIView.performWithoutAnimation {
+                            cell.configure(message: updated, onOpenImage: onOpenImage,
+                                           onOpenVideo: onOpenVideo, onOpenFile: onOpenFile)
+                            collectionView.collectionViewLayout.invalidateLayout()
+                            collectionView.layoutIfNeeded()
+                        }
+                        if isPinnedToBottom { scrollToBottom(animated: false) }
+                    }
+                    return
+                case .fullDiff:
+                    break
+                }
+            }
 
             var nextMap: [String: SyncedMessage] = Dictionary(minimumCapacity: messages.count)
             var nextRowIds: [ChatRowID] = []
