@@ -1326,6 +1326,7 @@ public final class BotLoftStore {
     }
 
 
+}
 
 /// Persistence for local bot renames (UserDefaults, keyed by bot id).
 public enum BotNameOverrides {

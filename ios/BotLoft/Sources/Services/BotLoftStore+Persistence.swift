@@ -120,4 +120,3 @@ extension BotLoftStore {
         UNUserNotificationCenter.current().add(req)
     }
 }
-}
