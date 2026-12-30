@@ -1790,6 +1790,8 @@ public final class BotLoftStore {
                 self.snapshot.messages[botId]?.removeAll { $0.id == replyId && $0.text.isEmpty }
                 self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "failed", error: err.localizedDescription)
             } catch is CancellationError {
+                // A newer send may already own this bot's typing state and task handle.
+                guard (self.geminiWebDirectGeneration[botId] ?? 0) == generation else { return }
                 self.typingByBotId[botId] = false
                 self.geminiWebDirectTasks.removeValue(forKey: botId)
             } catch let err as GeminiWebDirectError {

@@ -696,9 +696,10 @@ public actor GeminiWebDirectClient {
         } catch let err as GeminiWebDirectError {
             throw err
         } catch {
-            if accumulator.snapshot(done: true) == nil {
-                throw GeminiWebDirectError.network(error.localizedDescription)
-            }
+            // The stream dropped before Gemini finished. Partial text is not a finished reply:
+            // surface it as a network error so the caller keeps what arrived and reconciles
+            // with the server's history instead of marking the turn complete.
+            throw GeminiWebDirectError.network(error.localizedDescription)
         }
 
         guard let finalSnap = accumulator.snapshot(done: true) else {
