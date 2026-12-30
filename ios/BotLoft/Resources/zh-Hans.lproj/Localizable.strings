@@ -361,3 +361,22 @@
 "BotList.Rename.Save" = "保存";
 "BotList.Rename.Message" = "只改本机显示的名字，留空恢复默认名。";
 "Chat.Header.Conversations" = "会话";
+
+/* Encrypted backup */
+"Backup & Restore" = "备份与恢复";
+"Encrypted backup" = "加密备份";
+"Export your chats, group chats and attachments. Keep the password safe: it cannot be recovered." = "导出对话、群聊和附件。请妥善保管口令，无法找回。";
+"Backup password (10+ characters)" = "备份口令（至少 10 字符）";
+"Confirm backup password" = "确认备份口令";
+"Include direct-login credentials" = "包含原生直连登录凭据";
+"Off by default. Web-session cookies are never included." = "默认不包含；网页会话 Cookie 不会导出。";
+"Create encrypted backup" = "创建加密备份";
+"BotLoft encrypted backup" = "BotLoft 加密备份";
+"Share or save to Files" = "分享或存到“文件”";
+"Choose backup from Files" = "从“文件”选择备份";
+"Password for selected backup" = "所选备份的口令";
+"Review restore" = "预览恢复";
+"Replace all local chats and group chats?" = "覆盖本机全部对话与群聊？";
+"Replace local workspace" = "覆盖本机工作区";
+"Backup ready. Share it or save it to Files." = "备份已就绪，请分享或保存到“文件”。";
+"Workspace restored. Reopen a chat to refresh its server session." = "工作区已恢复，请重新打开对话以刷新服务端会话。";

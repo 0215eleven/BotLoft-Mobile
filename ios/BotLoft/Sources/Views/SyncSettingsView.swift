@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SyncSettingsView: View {
     @Bindable var store: BotLoftStore
@@ -29,6 +30,8 @@ struct SyncSettingsView: View {
                 museDirectCard
                 harkDirectCard
                 roomsExperimentCard
+                sectionLabel("Backup & Restore")
+                EncryptedBackupCard(store: store)
                 footerActions
             }
             .padding(.horizontal, 18)
@@ -805,6 +808,126 @@ private struct PaletteSwatchView: View {
                 )
                 .frame(width: 30, height: 10)
                 .padding(8)
+        }
+    }
+}
+
+private struct EncryptedBackupCard: View {
+    @Bindable var store: BotLoftStore
+    @State private var exportPassword = ""
+    @State private var confirmPassword = ""
+    @State private var importPassword = ""
+    @State private var includeCredentials = false
+    @State private var exportURL: URL?
+    @State private var importedData: Data?
+    @State private var pendingRestore: EncryptedWorkspaceBackup.Payload?
+    @State private var importing = false
+    @State private var busy = false
+    @State private var errorMessage: String?
+    @State private var successMessage: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Encrypted backup", systemImage: "lock.doc")
+                .font(ArkFont.semibold(15))
+            Text("Export your chats, group chats and attachments. Keep the password safe: it cannot be recovered.")
+                .font(ArkFont.regular(12))
+                .foregroundStyle(.secondary)
+            SecureField("Backup password (10+ characters)", text: $exportPassword)
+                .textContentType(.newPassword)
+            SecureField("Confirm backup password", text: $confirmPassword)
+                .textContentType(.newPassword)
+            Toggle("Include direct-login credentials", isOn: $includeCredentials)
+                .font(ArkFont.regular(12))
+            Text("Off by default. Web-session cookies are never included.")
+                .font(ArkFont.regular(11))
+                .foregroundStyle(.secondary)
+            Button("Create encrypted backup") { exportBackup() }
+                .disabled(busy || !store.isWorkspaceLoaded || exportPassword.count < 10 || exportPassword != confirmPassword)
+            if let exportURL {
+                ShareLink(item: exportURL, preview: SharePreview("BotLoft encrypted backup")) {
+                    Label("Share or save to Files", systemImage: "square.and.arrow.up")
+                }
+            }
+            Divider()
+            Button("Choose backup from Files") { importing = true }
+                .disabled(busy || !store.isWorkspaceLoaded)
+            if importedData != nil {
+                SecureField("Password for selected backup", text: $importPassword)
+                Button("Review restore") { reviewRestore() }
+                    .disabled(busy || importPassword.isEmpty)
+            }
+            if busy { ProgressView() }
+            if let successMessage { Text(successMessage).foregroundStyle(.green).font(ArkFont.regular(12)) }
+            if let errorMessage { Text(errorMessage).foregroundStyle(.red).font(ArkFont.regular(12)) }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(ArkTheme.surface, in: RoundedRectangle(cornerRadius: 16))
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            do {
+                let url = try result.get()
+                guard url.startAccessingSecurityScopedResource() else { throw EncryptedWorkspaceBackup.BackupError.invalidFile }
+                defer { url.stopAccessingSecurityScopedResource() }
+                importedData = try Data(contentsOf: url, options: .mappedIfSafe)
+                importPassword = ""
+                errorMessage = nil
+            } catch { errorMessage = error.localizedDescription }
+        }
+        .confirmationDialog("Replace all local chats and group chats?", isPresented: Binding(
+            get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }
+        ), titleVisibility: .visible) {
+            Button("Replace local workspace", role: .destructive) { applyRestore() }
+            Button("Cancel", role: .cancel) { pendingRestore = nil }
+        } message: {
+            if let pendingRestore {
+                Text("\(pendingRestore.snapshot.messages.count) chats, \(pendingRestore.snapshot.collaborationRooms.count) group chats. \(pendingRestore.credentials == nil ? "Existing logins remain unchanged." : "Included logins will be restored.") This cannot be undone.")
+            }
+        }
+    }
+
+    private func exportBackup() {
+        busy = true
+        errorMessage = nil
+        successMessage = nil
+        Task {
+            defer { busy = false }
+            do {
+                let bytes = try await store.createEncryptedBackup(password: exportPassword, includeCredentials: includeCredentials)
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("BotLoft-\(UUID().uuidString).botloft")
+                try bytes.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                if let exportURL { try? FileManager.default.removeItem(at: exportURL) }
+                exportURL = url
+                exportPassword = ""
+                confirmPassword = ""
+                successMessage = "Backup ready. Share it or save it to Files."
+            } catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func reviewRestore() {
+        guard let importedData else { return }
+        busy = true
+        errorMessage = nil
+        Task {
+            defer { busy = false }
+            do { pendingRestore = try await store.previewEncryptedBackup(importedData, password: importPassword) }
+            catch { errorMessage = error.localizedDescription }
+        }
+    }
+
+    private func applyRestore() {
+        guard let payload = pendingRestore else { return }
+        pendingRestore = nil
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await store.restoreEncryptedBackup(payload)
+                importedData = nil
+                importPassword = ""
+                successMessage = "Workspace restored. Reopen a chat to refresh its server session."
+            } catch { errorMessage = error.localizedDescription }
         }
     }
 }

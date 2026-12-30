@@ -1,4 +1,6 @@
 import CryptoKit
+import CommonCrypto
+import Security
 import Foundation
 
 /// On-disk layout for the workspace cache. It is written per conversation, so a streaming
@@ -63,6 +65,7 @@ actor WorkspaceDiskStore {
     private var savedIndex: WorkspaceSnapshot?
     private var mediaNameCache: [String: String] = [:]
     private var lastAppliedRevision: UInt64 = 0
+    private var restoring = false
 
     /// - Parameters:
     ///   - directory: Folder that holds the split layout.
@@ -172,6 +175,7 @@ actor WorkspaceDiskStore {
     @discardableResult
     func save(_ snapshot: WorkspaceSnapshot, revision: UInt64? = nil) -> SaveStats {
         var stats = SaveStats()
+        guard !restoring else { return stats }
         if let revision {
             guard revision > lastAppliedRevision else { return stats }
             lastAppliedRevision = revision
@@ -347,5 +351,153 @@ actor WorkspaceDiskStore {
             try? FileManager.default.removeItem(at: url)
         }
         return result
+    }
+}
+
+// Encrypted local backup format; no plaintext workspace or credential file is written to disk.
+struct EncryptedWorkspaceBackup {
+    struct Credentials: Codable, Sendable {
+        var hark: HarkDirectCredentials?
+        var gemini: GeminiWebDirectCredentials?
+        var dot: DotDirectCredentials?
+        var cue: CueDirectCredentials?
+        var muse: MuseDirectCredentials?
+    }
+
+    struct Payload: Codable, Sendable {
+        let snapshot: WorkspaceSnapshot
+        let credentials: Credentials?
+    }
+
+    private struct Envelope: Codable {
+        let magic: String
+        let version: Int
+        let iterations: Int
+        let salt: Data
+        let sealed: Data
+    }
+
+    enum BackupError: LocalizedError {
+        case invalidPassword, invalidFile, missingMedia, unavailable, writeFailed
+        var errorDescription: String? {
+            switch self {
+            case .invalidPassword: return "Use a password of at least 10 characters."
+            case .invalidFile: return "Wrong password or damaged backup file."
+            case .missingMedia: return "A chat attachment is missing; backup was not created."
+            case .unavailable: return "Finish loading the workspace before backing up or restoring."
+            case .writeFailed: return "Restoring the workspace failed; existing data was kept."
+            }
+        }
+    }
+
+    private static let rounds = 210_000
+    private static let maximumBytes = 250 * 1024 * 1024
+
+    static func encrypt(_ payload: Payload, password: String) throws -> Data {
+        guard password.count >= 10 else { throw BackupError.invalidPassword }
+        var salt = Data(count: 16)
+        let status = salt.withUnsafeMutableBytes { bytes in
+            SecRandomCopyBytes(kSecRandomDefault, bytes.count, bytes.baseAddress!)
+        }
+        guard status == errSecSuccess else { throw BackupError.writeFailed }
+        let plaintext = try JSONEncoder().encode(payload)
+        guard plaintext.count <= maximumBytes else { throw BackupError.invalidFile }
+        let key = try deriveKey(password: password, salt: salt, iterations: rounds)
+        let sealed = try AES.GCM.seal(plaintext, using: key)
+        guard let combined = sealed.combined else { throw BackupError.writeFailed }
+        return try JSONEncoder().encode(Envelope(magic: "botloft-encrypted-backup", version: 1,
+                                                  iterations: rounds, salt: salt, sealed: combined))
+    }
+
+    static func decrypt(_ data: Data, password: String) throws -> Payload {
+        guard data.count <= maximumBytes * 2,
+              let envelope = try? JSONDecoder().decode(Envelope.self, from: data),
+              envelope.magic == "botloft-encrypted-backup", envelope.version == 1,
+              envelope.iterations == rounds, envelope.salt.count == 16,
+              let box = try? AES.GCM.SealedBox(combined: envelope.sealed) else { throw BackupError.invalidFile }
+        do {
+            let key = try deriveKey(password: password, salt: envelope.salt, iterations: rounds)
+            let plaintext = try AES.GCM.open(box, using: key)
+            guard plaintext.count <= maximumBytes else { throw BackupError.invalidFile }
+            return try JSONDecoder().decode(Payload.self, from: plaintext)
+        } catch { throw BackupError.invalidFile }
+    }
+
+    private static func deriveKey(password: String, salt: Data, iterations: Int) throws -> SymmetricKey {
+        var key = [UInt8](repeating: 0, count: 32)
+        let passwordBytes = Array(password.utf8)
+        let result = passwordBytes.withUnsafeBytes { pass in
+            salt.withUnsafeBytes { saltBytes in
+                CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), pass.baseAddress?.assumingMemoryBound(to: Int8.self),
+                                     pass.count, saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self),
+                                     saltBytes.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
+                                     UInt32(iterations), &key, key.count)
+            }
+        }
+        guard result == kCCSuccess else { throw BackupError.writeFailed }
+        return SymmetricKey(data: Data(key))
+    }
+}
+
+extension WorkspaceDiskStore {
+    func backupPayload(snapshot: WorkspaceSnapshot, credentials: EncryptedWorkspaceBackup.Credentials?) throws -> EncryptedWorkspaceBackup.Payload {
+        var copy = snapshot.withoutLocalRelayMessages
+        copy.rooms = copy.rooms?.map { room in
+            var copy = room
+            copy.messages = Self.messagesToPersist(for: room)
+            copy.liveReply = nil
+            copy.running = false
+            return copy
+        }
+        for (botId, messages) in copy.messages {
+            copy.messages[botId] = try messages.map { message in
+                var message = message
+                message.media = try message.media?.map { part in
+                    guard Self.isMediaReference(part.path) else { return part }
+                    guard let dataURL = Self.storedMedia(reference: part.path, conversationId: botId, in: directory) else {
+                        throw EncryptedWorkspaceBackup.BackupError.missingMedia
+                    }
+                    return SyncedMediaPart(kind: part.kind, path: dataURL, name: part.name, mimeType: part.mimeType)
+                }
+                return message
+            }
+        }
+        return EncryptedWorkspaceBackup.Payload(snapshot: copy, credentials: credentials)
+    }
+
+    func restore(_ snapshot: WorkspaceSnapshot, revision: UInt64) async throws {
+        guard revision > lastAppliedRevision else { throw EncryptedWorkspaceBackup.BackupError.writeFailed }
+        restoring = true
+        defer { restoring = false }
+        let parent = directory.deletingLastPathComponent()
+        let staging = parent.appendingPathComponent("workspace-restore-\(UUID().uuidString)", isDirectory: true)
+        let rollback = parent.appendingPathComponent("workspace-rollback-\(UUID().uuidString)", isDirectory: true)
+        let writer = WorkspaceDiskStore(directory: staging)
+        // The staging actor owns its cache, while the live actor serializes all live writes.
+        await writer.save(snapshot)
+        let result = await writer.load()
+        defer { try? FileManager.default.removeItem(at: staging) }
+        guard let result, result.bots == snapshot.bots,
+              result.messages.mapValues(\.count) == snapshot.messages.mapValues(\.count),
+              result.rooms?.map { "\($0.id):\($0.messages.count)" } == snapshot.rooms?.map { "\($0.id):\($0.messages.count)" } else {
+            throw EncryptedWorkspaceBackup.BackupError.writeFailed
+        }
+        let fm = FileManager.default
+        let existed = fm.fileExists(atPath: directory.path)
+        do {
+            if existed { try fm.moveItem(at: directory, to: rollback) }
+            do { try fm.moveItem(at: staging, to: directory) }
+            catch {
+                if existed { try? fm.moveItem(at: rollback, to: directory) }
+                throw error
+            }
+            lastAppliedRevision = revision
+            savedIndex = nil
+            savedChats = [:]
+            savedRoomMessages = [:]
+            mediaNameCache = [:]
+            _ = load()
+            if existed { try? fm.removeItem(at: rollback) }
+        } catch { throw EncryptedWorkspaceBackup.BackupError.writeFailed }
     }
 }

@@ -120,3 +120,67 @@ extension BotLoftStore {
         UNUserNotificationCenter.current().add(req)
     }
 }
+
+extension BotLoftStore {
+    func createEncryptedBackup(password: String, includeCredentials: Bool) async throws -> Data {
+        guard isWorkspaceLoaded else { throw EncryptedWorkspaceBackup.BackupError.unavailable }
+        flushPendingDeltas()
+        flushRoomPartials()
+        let current = snapshot
+        let credentials: EncryptedWorkspaceBackup.Credentials? = includeCredentials
+            ? .init(hark: KeychainStore.loadHarkDirectCredentials(),
+                    gemini: KeychainStore.loadGeminiWebDirectCredentials(),
+                    dot: KeychainStore.loadDotDirectCredentials(),
+                    cue: KeychainStore.loadCueDirectCredentials(),
+                    muse: KeychainStore.loadMuseDirectCredentials())
+            : nil
+        let payload = try await diskStore.backupPayload(snapshot: current, credentials: credentials)
+        return try await Task.detached(priority: .userInitiated) {
+            try EncryptedWorkspaceBackup.encrypt(payload, password: password)
+        }.value
+    }
+
+    func previewEncryptedBackup(_ data: Data, password: String) async throws -> EncryptedWorkspaceBackup.Payload {
+        guard isWorkspaceLoaded else { throw EncryptedWorkspaceBackup.BackupError.unavailable }
+        return try await Task.detached(priority: .userInitiated) {
+            try EncryptedWorkspaceBackup.decrypt(data, password: password)
+        }.value
+    }
+
+    func restoreEncryptedBackup(_ payload: EncryptedWorkspaceBackup.Payload) async throws {
+        guard isWorkspaceLoaded, !snapshot.collaborationRooms.contains(where: \.running),
+              !typingByBotId.values.contains(true) else { throw EncryptedWorkspaceBackup.BackupError.unavailable }
+        cacheSaveTask?.cancel()
+        cacheSaveTask = nil
+        deltaFlushTask?.cancel()
+        deltaFlushTask = nil
+        roomPartialFlushTask?.cancel()
+        roomPartialFlushTask = nil
+        cacheSaveRevision &+= 1
+        try await diskStore.restore(payload.snapshot, revision: cacheSaveRevision)
+        pendingDeltas.removeAll()
+        pendingRoomMessagePartials.removeAll()
+        pendingRoomLiveReplies.removeAll()
+        snapshot = payload.snapshot
+        // Credentials are deliberately absent unless selected at export. No web cookies are exported.
+        if let creds = payload.credentials {
+            var failed = false
+            if let value = creds.hark {
+                if KeychainStore.saveHarkDirectCredentials(value) { harkDirectCredentials = value } else { failed = true }
+            }
+            if let value = creds.gemini {
+                if KeychainStore.saveGeminiWebDirectCredentials(value) { geminiWebDirectCredentials = value } else { failed = true }
+            }
+            if let value = creds.dot {
+                if KeychainStore.saveDotDirectCredentials(value) { dotDirectCredentials = value } else { failed = true }
+            }
+            if let value = creds.cue {
+                if KeychainStore.saveCueDirectCredentials(value) { cueDirectCredentials = value } else { failed = true }
+            }
+            if let value = creds.muse {
+                if KeychainStore.saveMuseDirectCredentials(value) { museDirectCredentials = value } else { failed = true }
+            }
+            if failed { throw EncryptedWorkspaceBackup.BackupError.writeFailed }
+        }
+    }
+}

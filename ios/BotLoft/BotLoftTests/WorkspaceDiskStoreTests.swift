@@ -227,3 +227,79 @@ final class WorkspaceDiskStoreTests: XCTestCase {
         ))
     }
 }
+
+final class EncryptedWorkspaceBackupTests: XCTestCase {
+    func testEncryptedRoundTripWithoutCredentialsAndWrongPassword() throws {
+        var snapshot = WorkspaceSnapshot.empty
+        snapshot.messages["bot"] = [SyncedMessage(id: "m1", botId: "bot", accountId: "a", role: "user", text: "private text", createdAt: 1)]
+        snapshot.rooms = [SyncedRoom(id: "room_ios_a", title: "群聊", messages: [
+            SyncedRoomMessage(id: "r1", author: "User", text: "decision", createdAt: 2)
+        ])]
+        let data = try EncryptedWorkspaceBackup.encrypt(.init(snapshot: snapshot, credentials: nil), password: "long private password")
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("private text"))
+        XCTAssertEqual(try EncryptedWorkspaceBackup.decrypt(data, password: "long private password").snapshot, snapshot)
+        XCTAssertNil(try EncryptedWorkspaceBackup.decrypt(data, password: "long private password").credentials)
+        XCTAssertThrowsError(try EncryptedWorkspaceBackup.decrypt(data, password: "bad password"))
+        var corrupted = data
+        corrupted[corrupted.count - 5] ^= 1
+        XCTAssertThrowsError(try EncryptedWorkspaceBackup.decrypt(corrupted, password: "long private password"))
+    }
+
+    func testRejectsShortPassword() {
+        XCTAssertThrowsError(try EncryptedWorkspaceBackup.encrypt(.init(snapshot: .empty, credentials: nil), password: "short"))
+    }
+
+    func testBackupResolvesStoredMediaAndRestoresToNewDirectory() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = WorkspaceDiskStore(directory: root.appendingPathComponent("original"))
+        var snapshot = WorkspaceSnapshot.empty
+        let image = "data:image/png;base64," + String(repeating: "QUJD", count: 4_000)
+        snapshot.messages["bot"] = [SyncedMessage(id: "one", botId: "bot", accountId: "a", role: "user", text: "image", createdAt: 1,
+            media: [SyncedMediaPart(kind: "image", path: image, name: "image.png", mimeType: "image/png")])]
+        snapshot.rooms = [SyncedRoom(id: "room_ios_a", title: "群聊", messages: [SyncedRoomMessage(id: "two", author: "User", text: "hello", createdAt: 2)])]
+        await original.save(snapshot)
+        let loadedSnapshot = await original.load()
+        let loaded = try XCTUnwrap(loadedSnapshot)
+        let payload = try await original.backupPayload(snapshot: loaded, credentials: nil)
+        XCTAssertEqual(payload.snapshot.messages["bot"]?.first?.media?.first?.path, image)
+        let restored = WorkspaceDiskStore(directory: root.appendingPathComponent("restored"))
+        try await restored.restore(payload.snapshot, revision: 1)
+        let restoredSnapshot = await restored.load()
+        let reloaded = try XCTUnwrap(restoredSnapshot)
+        let part = try XCTUnwrap(reloaded.messages["bot"]?.first?.media?.first)
+        XCTAssertEqual(WorkspaceDiskStore.storedMedia(reference: part.path, conversationId: "bot", in: root.appendingPathComponent("restored")), image)
+        XCTAssertEqual(reloaded.rooms?.first?.messages.first?.text, "hello")
+    }
+
+    func testFailedRestoreDoesNotOverwriteExistingWorkspace() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let disk = WorkspaceDiskStore(directory: root)
+        var original = WorkspaceSnapshot.empty
+        original.hostName = "original"
+        await disk.save(original, revision: 2)
+        var replacement = WorkspaceSnapshot.empty
+        replacement.hostName = "replacement"
+        do {
+            try await disk.restore(replacement, revision: 1)
+            XCTFail("older revision should be rejected")
+        } catch {}
+        let current = await disk.load()
+        XCTAssertEqual(current?.hostName, "original")
+    }
+
+    func testMissingAttachmentPreventsIncompleteBackup() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let disk = WorkspaceDiskStore(directory: root)
+        var snapshot = WorkspaceSnapshot.empty
+        snapshot.messages["bot"] = [SyncedMessage(id: "m", botId: "bot", accountId: "a", role: "user", text: "missing", createdAt: 1,
+            media: [SyncedMediaPart(kind: "image", path: "botloft-media:lost", name: "missing.png")])]
+        do {
+            _ = try await disk.backupPayload(snapshot: snapshot, credentials: nil)
+            XCTFail("backup must not silently lose an attachment")
+        } catch EncryptedWorkspaceBackup.BackupError.missingMedia {}
+        catch { XCTFail("Unexpected error: \(error)") }
+    }
+
+}
