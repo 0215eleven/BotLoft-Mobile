@@ -5,6 +5,8 @@ import Foundation
 public struct LocalRoomDirectContext: Sendable {
     public let geminiCredentials: GeminiWebDirectCredentials?
     public let geminiModel: GeminiWebModelOption?
+    public let cueCredentials: CueDirectCredentials?
+    public let cueSessions: [String: String]
     public let dotCredentials: DotDirectCredentials?
     public let dotModelId: String
     public let dotProfile: DotDirectProfile?
@@ -18,6 +20,8 @@ public struct LocalRoomDirectContext: Sendable {
     public init(
         geminiCredentials: GeminiWebDirectCredentials?,
         geminiModel: GeminiWebModelOption?,
+        cueCredentials: CueDirectCredentials? = nil,
+        cueSessions: [String: String] = [:],
         dotCredentials: DotDirectCredentials?,
         dotModelId: String,
         dotProfile: DotDirectProfile?,
@@ -28,6 +32,8 @@ public struct LocalRoomDirectContext: Sendable {
     ) {
         self.geminiCredentials = geminiCredentials
         self.geminiModel = geminiModel
+        self.cueCredentials = cueCredentials
+        self.cueSessions = cueSessions
         self.dotCredentials = dotCredentials
         self.dotModelId = dotModelId
         self.dotProfile = dotProfile
@@ -848,6 +854,15 @@ public enum LocalRoomOrchestrator {
                 ? existingSessionId
                 : GeminiWebDirectProtocol.normalizeConversationId(snap.conversationId)
             return LocalRoomMemberReply(text: text, media: media, updatedSessionId: nextSid)
+
+        case .cue:
+            guard let credentials = context.cueCredentials,
+                  let sessionId = context.cueSessions[member.botId] else {
+                throw LocalRoomError.notSignedIn(member.name)
+            }
+            let result = try await CueDirectClient.shared.send(credentials: credentials, sessionId: sessionId,
+                text: prompt, onCheckpoint: { _ in }, onPartial: onPartialText)
+            return LocalRoomMemberReply(text: result.text, updatedSessionId: sessionId)
 
         case .dot:
             guard let creds = context.dotCredentials, creds.isUsableOrRefreshable() else {

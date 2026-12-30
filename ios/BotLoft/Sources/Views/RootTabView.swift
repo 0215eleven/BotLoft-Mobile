@@ -408,6 +408,11 @@ struct RootTabView: View {
 
     private func handlePickPlatform(_ platform: PlatformId) {
         if platform == .orca || platform == .hermes { return }
+        if platform == .cue {
+            if let bot = store.ensureLocalNativeBot(for: .cue) { openChat(bot.id) }
+            else { present(.directLogin(.cue)) }
+            return
+        }
         // Direct and web are separate connections, so platforms that have both ask which one
         // to use. The rest only have a web session and open it straight away.
         if platform.supportsNativeMobileDirect {
@@ -623,6 +628,8 @@ private struct DirectLoginSheetRouter: View {
             GeminiWebDirectLoginSheet(store: store, onDismiss: onDismiss)
         case .dot:
             DotDirectLoginSheet(store: store, onDismiss: onDismiss)
+        case .cue:
+            CueDirectLoginSheet(store: store, onDismiss: onDismiss)
         case .metaMuse:
             MuseDirectLoginSheet(store: store, onDismiss: onDismiss)
         default:

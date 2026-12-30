@@ -112,6 +112,28 @@ public final class BotLoftStore {
     }
 
 
+    // MARK: - Direct Cue State
+    public var cueDirectCredentials: CueDirectCredentials?
+    public var cueDirectStatusError: String?
+    public var cueDirectAuthExpired = false
+    public var cueAgents: [CueAgent] = []
+    public var cueCredits: String?
+    private var cueDirectTasks: [String: Task<Void, Never>] = [:]
+    private var cueDirectGeneration: [String: UInt64] = [:]
+    private struct CuePending: Codable {
+        let checkpoint: CueTurnCheckpoint
+        let userMessageId: String
+        let replyMessageId: String
+    }
+    private var cuePendingByBotId: [String: CuePending] = [:]
+    private static let cuePendingKey = "botloft.cue.pending.v1"
+
+    private func persistCuePending() {
+        if let data = try? JSONEncoder().encode(cuePendingByBotId) {
+            UserDefaults.standard.set(data, forKey: Self.cuePendingKey)
+        }
+    }
+
     // MARK: - Direct Meta Muse State (Mobile Direct Mode)
     public var museDirectCredentials: MuseDirectCredentials?
     public var preferDirectMuse: Bool {
@@ -201,6 +223,9 @@ public final class BotLoftStore {
         self.geminiWebDirectCredentials = KeychainStore.loadGeminiWebDirectCredentials()
         self.preferDirectGeminiWeb = UserDefaults.standard.bool(forKey: GeminiWebDirectAuth.preferDirectDefaultsKey)
         self.selectedGeminiWebModelId = UserDefaults.standard.string(forKey: GeminiWebDirectAuth.selectedModelIdDefaultsKey) ?? ""
+        self.cueDirectCredentials = KeychainStore.loadCueDirectCredentials()
+        self.cuePendingByBotId = (UserDefaults.standard.data(forKey: Self.cuePendingKey)
+            .flatMap { try? JSONDecoder().decode([String: CuePending].self, from: $0) }) ?? [:]
         self.dotDirectCredentials = KeychainStore.loadDotDirectCredentials()
         self.preferDirectDot = UserDefaults.standard.bool(forKey: DotDirectAuth.preferDirectDefaultsKey)
         self.selectedDotModelId = UserDefaults.standard.string(forKey: DotDirectAuth.selectedModelIdDefaultsKey) ?? ""
@@ -214,6 +239,7 @@ public final class BotLoftStore {
             self.localRoomSessionMap = decoded
         }
         restoreDotNativeBindings()
+        if cueDirectCredentials != nil { Task { await refreshCueAgents() } }
         let store = diskStore
         Task { @MainActor [weak self] in
             let loaded = await store.load()
@@ -355,6 +381,7 @@ public final class BotLoftStore {
         case .hark: return isHarkDirectSignedIn
         case .geminiWeb: return isGeminiWebDirectSignedIn
         case .dot: return isDotDirectSignedIn
+        case .cue: return isCueDirectSignedIn
         case .metaMuse: return isMuseDirectSignedIn
         default: return false
         }
@@ -368,6 +395,7 @@ public final class BotLoftStore {
         var count = 0
         if isGeminiWebDirectSignedIn { count += 1 }
         if isDotDirectSignedIn { count += 1 }
+        if isCueDirectSignedIn { count += 1 }
         if isMuseDirectSignedIn { count += 1 }
         if isHarkDirectSignedIn { count += 1 }
         return count
@@ -405,6 +433,8 @@ public final class BotLoftStore {
             if let creds = geminiWebDirectCredentials { ensureNativeGeminiWebBotIfNeeded(credentials: creds) }
         case .dot:
             if let creds = dotDirectCredentials { ensureNativeDotBotIfNeeded(credentials: creds) }
+        case .cue:
+            ensureNativeCueBots()
         case .metaMuse:
             if let creds = museDirectCredentials { ensureNativeMuseBotIfNeeded(credentials: creds) }
         case .hark:
@@ -426,6 +456,7 @@ public final class BotLoftStore {
         if isDotDirectActive(for: bot) {
             return isDotDirectSignedIn ? .online : .offline
         }
+        if isCueDirectActive(for: bot) { return isCueDirectSignedIn ? .online : .offline }
         if isMuseDirectActive(for: bot) {
             return isMuseDirectSignedIn ? .online : .offline
         }
@@ -433,7 +464,7 @@ public final class BotLoftStore {
     }
 
     public var hasStandaloneBots: Bool {
-        snapshot.bots.contains(where: \.isStandaloneWeb) || isHarkDirectSignedIn || isGeminiWebDirectSignedIn || isDotDirectSignedIn || isMuseDirectSignedIn
+        snapshot.bots.contains(where: \.isStandaloneWeb) || isHarkDirectSignedIn || isGeminiWebDirectSignedIn || isDotDirectSignedIn || isCueDirectSignedIn || isMuseDirectSignedIn
     }
 
     public func canSend(to bot: SyncedBot) -> Bool {
@@ -441,6 +472,7 @@ public final class BotLoftStore {
         if isHarkDirectActive(for: bot) { return isHarkDirectSignedIn }
         if isGeminiWebDirectActive(for: bot) { return isGeminiWebDirectSignedIn }
         if isDotDirectActive(for: bot) { return isDotDirectSignedIn }
+        if isCueDirectActive(for: bot) { return isCueDirectSignedIn }
         if isMuseDirectActive(for: bot) { return isMuseDirectSignedIn }
         return false
     }
@@ -475,6 +507,9 @@ public final class BotLoftStore {
                 return String(localized: "Dot.Direct.SessionExpired", defaultValue: "Your ChatGPT Dot sign-in expired. Please sign in again.")
             }
             return String(localized: "Dot.Direct.NotSignedIn", defaultValue: "Sign in to ChatGPT Dot to chat directly from this iPhone.")
+        }
+        if isCueDirectActive(for: bot) {
+            return isCueDirectSignedIn ? "Direct from this iPhone · Cue" : "Sign in to Cue to chat directly."
         }
         if isMuseDirectActive(for: bot) {
             if isMuseDirectSignedIn {
@@ -513,6 +548,7 @@ public final class BotLoftStore {
         signOutHarkDirect()
         signOutGeminiWebDirect()
         signOutDotDirect()
+        signOutCueDirect()
         signOutMuseDirect()
         for (_, task) in localRoomTasks { task.cancel() }
         localRoomTasks.removeAll()
@@ -808,6 +844,10 @@ public final class BotLoftStore {
             await sendDirectGeminiWebMessage(to: bot, text: trimmed, attachments: attachments, optimisticUserMsg: userMsg)
             return
         }
+        if isCueDirectActive(for: bot) {
+            await sendDirectCueMessage(to: bot, text: trimmed, attachments: attachments, optimisticUserMsg: userMsg)
+            return
+        }
         if isDotDirectActive(for: bot) {
             await sendDirectDotMessage(to: bot, text: trimmed, attachments: attachments, optimisticUserMsg: userMsg)
             return
@@ -873,6 +913,8 @@ public final class BotLoftStore {
             let botIdToInterrupt = bot.id
             Task { await DotDirectClient.shared.interruptActiveTurn(forKey: botIdToInterrupt) }
         }
+        cueDirectGeneration[bot.id, default: 0] &+= 1
+        cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
         bumpMuseDirectGeneration(for: bot.id)
         if let museTask = museDirectTasks.removeValue(forKey: bot.id) {
             museTask.cancel()
@@ -892,6 +934,17 @@ public final class BotLoftStore {
         }
         if isDotDirectActive(for: bot) {
             Task { await startNewDotConversation(for: bot) }
+            return
+        }
+        if isCueDirectActive(for: bot) {
+            guard cuePendingByBotId[bot.id] == nil else {
+                cueDirectStatusError = "Cue's previous turn is unconfirmed; refresh before clearing this chat."
+                return
+            }
+            cueDirectGeneration[bot.id, default: 0] &+= 1
+            cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
+            snapshot.messages[bot.id] = []
+            scheduleCacheSave()
             return
         }
         if isMuseDirectActive(for: bot) {
@@ -2564,6 +2617,188 @@ public final class BotLoftStore {
         dotDirectTasks[botId] = task
     }
 
+    // MARK: - Cue Native Direct
+
+    public var isCueDirectSignedIn: Bool { cueDirectCredentials != nil && !cueDirectAuthExpired }
+
+    public func isCueDirectActive(for bot: SyncedBot) -> Bool {
+        bot.platformId == .cue && !bot.isStandaloneWeb
+    }
+
+    public func completeCueDirectLogin(_ credentials: CueDirectCredentials) {
+        guard KeychainStore.saveCueDirectCredentials(credentials) else {
+            cueDirectStatusError = "Cue sign-in could not be saved to the Keychain."
+            return
+        }
+        if cueDirectCredentials?.userId != credentials.userId { cuePendingByBotId.removeAll(); persistCuePending() }
+        cueDirectCredentials = credentials
+        cueDirectAuthExpired = false
+        cueDirectStatusError = nil
+    }
+
+    public func signOutCueDirect() {
+        for task in cueDirectTasks.values { task.cancel() }
+        cueDirectTasks.removeAll()
+        for key in cueDirectGeneration.keys { cueDirectGeneration[key, default: 0] &+= 1 }
+        cueDirectCredentials = nil
+        cueDirectAuthExpired = false
+        cueAgents = []
+        cueCredits = nil
+        cuePendingByBotId.removeAll()
+        persistCuePending()
+        KeychainStore.clearCueDirectCredentials()
+    }
+
+    public func refreshCueAgents() async {
+        guard let credentials = cueDirectCredentials else { return }
+        do {
+            let agents = try await CueDirectClient.shared.agents(credentials: credentials)
+            guard cueDirectCredentials?.token == credentials.token else { return }
+            cueAgents = agents
+            cueCredits = await CueDirectClient.shared.credits(credentials: credentials)
+            guard cueDirectCredentials?.token == credentials.token else { return }
+            ensureNativeCueBots()
+        } catch {
+            cueDirectStatusError = error.localizedDescription
+            if case CueDirectError.unauthorized = error { cueDirectAuthExpired = true }
+        }
+    }
+
+    private func ensureNativeCueBots() {
+        guard let credentials = cueDirectCredentials else { return }
+        let groupId: String
+        if let first = snapshot.groups.first { groupId = first.id }
+        else { groupId = SyncedGroup.standaloneDefault.id; snapshot.groups.append(.standaloneDefault) }
+        let accountId = "acc_ios_cue_direct"
+        snapshot.accounts[accountId] = SyncedAccount(id: accountId, platformId: .cue,
+                                                       displayName: credentials.name, handle: "cue.im", status: .online)
+        for agent in cueAgents {
+            let id = "bot_ios_cue_\(agent.id)"
+            if let idx = snapshot.bots.firstIndex(where: { $0.id == id }) {
+                snapshot.bots[idx].activeSessionId = agent.sessionId
+                unhideBot(botId: id)
+            } else {
+                let bot = SyncedBot(id: id, platformId: .cue, name: agent.name,
+                                    groupId: groupId, activeAccountId: accountId, activeSessionId: agent.sessionId)
+                snapshot.bots.insert(bot, at: 0)
+                snapshot.messages[id] = []
+            }
+        }
+        scheduleCacheSave()
+    }
+
+    public func refreshCueHistory(for bot: SyncedBot, force: Bool = false) async {
+        guard isCueDirectActive(for: bot), isCueDirectSignedIn,
+              let credentials = cueDirectCredentials, let sessionId = bot.activeSessionId else { return }
+        if !force && cueDirectTasks[bot.id] != nil { return }
+        let generation = cueDirectGeneration[bot.id] ?? 0
+        do {
+            let remote = try await CueDirectClient.shared.history(credentials: credentials, sessionId: sessionId)
+            guard cueDirectGeneration[bot.id, default: 0] == generation,
+                  cueDirectCredentials?.token == credentials.token else { return }
+            let pending = cuePendingByBotId[bot.id]
+            if let pending {
+                guard pending.checkpoint.sessionId == sessionId else { return }
+                guard CueDirectProtocol.reply(after: pending.checkpoint, in: remote) != nil else {
+                    cueDirectStatusError = "Cue has not confirmed this reply. Refresh later; do not resend the turn."
+                    return
+                }
+            }
+            if !remote.isEmpty {
+                let existing = snapshot.messages[bot.id] ?? []
+                let serverMessages = remote.map {
+                    SyncedMessage(id: $0.id, botId: bot.id, accountId: bot.activeAccountId,
+                                  role: $0.role, text: $0.text, createdAt: $0.timestamp)
+                }
+                let remoteIds = Set(serverMessages.map(\.id))
+                snapshot.messages[bot.id] = (serverMessages + existing.filter {
+                    !remoteIds.contains($0.id) && $0.id != pending?.replyMessageId && $0.id != pending?.userMessageId
+                }).sorted { $0.createdAt < $1.createdAt }
+            }
+            cueDirectStatusError = nil
+            flushCacheToDisk()
+            if pending != nil {
+                cuePendingByBotId.removeValue(forKey: bot.id)
+                persistCuePending()
+            }
+        } catch {
+            if case CueDirectError.unauthorized = error { cueDirectAuthExpired = true }
+            cueDirectStatusError = error.localizedDescription
+        }
+    }
+
+    private func sendDirectCueMessage(to bot: SyncedBot, text: String,
+                                      attachments: [MobileOutboundAttachment], optimisticUserMsg: SyncedMessage) async {
+        guard let credentials = cueDirectCredentials, let sessionId = bot.activeSessionId, isCueDirectSignedIn else {
+            appendOrUpdateMessage(botId: bot.id, message: optimisticUserMsg)
+            markMessageDelivery(botId: bot.id, messageId: optimisticUserMsg.id, delivery: "failed", error: "Sign in to Cue first.")
+            return
+        }
+        guard attachments.isEmpty else {
+            appendOrUpdateMessage(botId: bot.id, message: optimisticUserMsg)
+            markMessageDelivery(botId: bot.id, messageId: optimisticUserMsg.id, delivery: "failed", error: "Cue attachments are not yet supported.")
+            return
+        }
+        guard cuePendingByBotId[bot.id] == nil, cueDirectTasks[bot.id] == nil else {
+            appendOrUpdateMessage(botId: bot.id, message: optimisticUserMsg)
+            markMessageDelivery(botId: bot.id, messageId: optimisticUserMsg.id, delivery: "failed", error: "Resolve the previous Cue turn before sending another.")
+            return
+        }
+        let botId = bot.id
+        let replyId = "ios_cue_reply_\(UUID().uuidString.lowercased())"
+        cueDirectGeneration[botId, default: 0] &+= 1
+        let generation = cueDirectGeneration[botId]!
+        appendOrUpdateMessage(botId: botId, message: optimisticUserMsg)
+        typingByBotId[botId] = true
+        let task = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await CueDirectClient.shared.send(credentials: credentials, sessionId: sessionId, text: text) { checkpoint in
+                    guard self.cueDirectGeneration[botId] == generation else { return }
+                    self.cuePendingByBotId[botId] = CuePending(checkpoint: checkpoint,
+                        userMessageId: optimisticUserMsg.id, replyMessageId: replyId)
+                    self.persistCuePending()
+                    self.flushCacheToDisk()
+                } onPartial: { partial in
+                    guard self.cueDirectGeneration[botId] == generation else { return }
+                    self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
+                        botId: botId, accountId: bot.activeAccountId, role: "bot", text: partial,
+                        createdAt: Date().timeIntervalSince1970 * 1000))
+                }
+                guard self.cueDirectGeneration[botId] == generation else { return }
+                self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
+                    botId: botId, accountId: bot.activeAccountId, role: "bot", text: result.text,
+                    createdAt: Date().timeIntervalSince1970 * 1000))
+                self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "sent", error: nil)
+                self.cueDirectStatusError = nil
+                await self.refreshCueHistory(for: bot, force: true)
+            } catch CueDirectError.interrupted(_, let partial) {
+                guard self.cueDirectGeneration[botId] == generation else { return }
+                self.cueDirectStatusError = "Cue stream interrupted; refresh to check the original turn."
+                if !partial.isEmpty {
+                    self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
+                        botId: botId, accountId: bot.activeAccountId, role: "bot", text: partial,
+                        createdAt: Date().timeIntervalSince1970 * 1000))
+                }
+                self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id,
+                                         delivery: "sent", error: self.cueDirectStatusError)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.cueDirectGeneration[botId] == generation else { return }
+                self.cueDirectStatusError = error.localizedDescription
+                if case CueDirectError.unauthorized = error { self.cueDirectAuthExpired = true }
+                self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id,
+                    delivery: self.cuePendingByBotId[botId] == nil ? "failed" : "sent", error: error.localizedDescription)
+            }
+            guard self.cueDirectGeneration[botId] == generation else { return }
+            self.typingByBotId[botId] = false
+            self.cueDirectTasks.removeValue(forKey: botId)
+            self.flushCacheToDisk()
+        }
+        cueDirectTasks[botId] = task
+    }
+
     // MARK: - Direct Meta Muse (Mobile Direct Native Chat)
 
     public static let localDirectMuseBotId = "bot_ios_muse_direct"
@@ -3354,6 +3589,11 @@ public final class BotLoftStore {
         return LocalRoomDirectContext(
             geminiCredentials: geminiWebDirectCredentials,
             geminiModel: selectedGeminiWebModel,
+            cueCredentials: cueDirectCredentials,
+            cueSessions: Dictionary(uniqueKeysWithValues: snapshot.bots.compactMap { bot in
+                guard isCueDirectActive(for: bot), let sessionId = bot.activeSessionId else { return nil }
+                return (bot.id, sessionId)
+            }),
             dotCredentials: dotDirectCredentials,
             // Group use always runs on a native Dot thread, so it never creates an extra Dot
             // profile in the account or writes into the single-chat Dot room.
@@ -4417,6 +4657,7 @@ public final class BotLoftStore {
             snapshot = loaded
         }
         isWorkspaceLoaded = true
+        if cueDirectCredentials != nil && !cueAgents.isEmpty { ensureNativeCueBots() }
         cleanUpRetiredGeminiOAuth()
     }
 

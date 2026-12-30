@@ -66,6 +66,10 @@
 		D6E7F8091A2B3C4D5E6F0003 /* NotificationPermissionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D6E7F8091A2B3C4D5E6F0004 /* NotificationPermissionTests.swift */; };
 		C4D5E6F70819203190000001 /* WebRoomDOMBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D5E6F70819203190000002 /* WebRoomDOMBridge.swift */; };
 		C4D5E6F70819203190000003 /* WebRoomDOMBridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4D5E6F70819203190000004 /* WebRoomDOMBridgeTests.swift */; };
+		EE11AA22BB33CC44DD551000 /* CueDirectProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11AA22BB33CC44DD550000 /* CueDirectProtocol.swift */; };
+		EE11AA22BB33CC44DD551001 /* CueDirectClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */; };
+		EE11AA22BB33CC44DD551002 /* CueDirectLoginSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11AA22BB33CC44DD550002 /* CueDirectLoginSheet.swift */; };
+		EE11AA22BB33CC44DD551003 /* CueDirectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE11AA22BB33CC44DD550003 /* CueDirectTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -143,12 +147,18 @@
 		D6E7F8091A2B3C4D5E6F0004 /* NotificationPermissionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationPermissionTests.swift; sourceTree = "<group>"; };
 		C4D5E6F70819203190000002 /* WebRoomDOMBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebRoomDOMBridge.swift; sourceTree = "<group>"; };
 		C4D5E6F70819203190000004 /* WebRoomDOMBridgeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebRoomDOMBridgeTests.swift; sourceTree = "<group>"; };
+		EE11AA22BB33CC44DD550000 /* CueDirectProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDirectProtocol.swift; sourceTree = "<group>"; };
+		EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDirectClient.swift; sourceTree = "<group>"; };
+		EE11AA22BB33CC44DD550002 /* CueDirectLoginSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDirectLoginSheet.swift; sourceTree = "<group>"; };
+		EE11AA22BB33CC44DD550003 /* CueDirectTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CueDirectTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
 		13C4FED726635269138A1CEA /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */,
+				EE11AA22BB33CC44DD550000 /* CueDirectProtocol.swift */,
 				6C4071142A7324A7DE5D74F1 /* BotLoftStore.swift */,
 				E1F2A3B4C5D6071829307002 /* DotDirectAuth.swift */,
 				E1F2A3B4C5D6071829307006 /* DotDirectClient.swift */,
@@ -198,6 +208,7 @@
 		90A88A213BB9629CCE480687 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				EE11AA22BB33CC44DD550002 /* CueDirectLoginSheet.swift */,
 				8DB46D0A99C6C89AE86D5B70 /* AddStandaloneBotSheet.swift */,
 				F6F6463B8194B75E651BD4DE /* BotLoftApp.swift */,
 				6C926A7C489C17FB34A432FA /* BotListView.swift */,
@@ -256,6 +267,7 @@
 		F0EFD6EE05305ECC7F809BCC /* BotLoftTests */ = {
 			isa = PBXGroup;
 			children = (
+				EE11AA22BB33CC44DD550003 /* CueDirectTests.swift */,
 				063FAFCB0FC48429332792E7 /* SyncProtocolTests.swift */,
 				C9D1E2F3A4B506172839500A /* HarkDirectTests.swift */,
 				D1E2F3A4B5C607182930600A /* GeminiWebDirectTests.swift */,
@@ -401,7 +413,10 @@
 				C5D6E7F8091A2B3C4D5E0001 /* WorkspaceDiskStore.swift in Sources */,
 				D6E7F8091A2B3C4D5E6F0001 /* NotificationPermission.swift in Sources */,
 				E1F2A3B4C5D6071829307001 /* DotDirectAuth.swift in Sources */,
-				E1F2A3B4C5D6071829307003 /* DotDirectProtocol.swift in Sources */,
+						EE11AA22BB33CC44DD551000 /* CueDirectProtocol.swift in Sources */,
+				EE11AA22BB33CC44DD551001 /* CueDirectClient.swift in Sources */,
+				EE11AA22BB33CC44DD551002 /* CueDirectLoginSheet.swift in Sources */,
+		E1F2A3B4C5D6071829307003 /* DotDirectProtocol.swift in Sources */,
 				E1F2A3B4C5D6071829307005 /* DotDirectClient.swift in Sources */,
 				E1F2A3B4C5D6071829307007 /* DotDirectLoginSheet.swift in Sources */,
 				E1F2A3B4C5D6071829307011 /* DotOAuthSession.swift in Sources */,
@@ -423,7 +438,8 @@
 				0DB9B3C5B66B7B8C7493110C /* SyncProtocolTests.swift in Sources */,
 				C9D1E2F3A4B5061728395009 /* HarkDirectTests.swift in Sources */,
 				D1E2F3A4B5C6071829306009 /* GeminiWebDirectTests.swift in Sources */,
-				E1F2A3B4C5D6071829307009 /* DotDirectTests.swift in Sources */,
+						EE11AA22BB33CC44DD551003 /* CueDirectTests.swift in Sources */,
+		E1F2A3B4C5D6071829307009 /* DotDirectTests.swift in Sources */,
 				F1A2B3C4D5E607182930800B /* MuseDirectTests.swift in Sources */,
 				A2B3C4D5E6F7081920319003 /* LocalRoomOrchestratorTests.swift in Sources */,
 				B3C4D5E6F7081920319003 /* WebSiteProfileTests.swift in Sources */,

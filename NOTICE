@@ -81,3 +81,9 @@ Adapted components in BotLoft iOS:
   plan parsing) from `group_orchestrator.rs` and
   `session_manager/group_execution.rs`:
   - ios/BotLoft/Sources/Services/LocalRoomOrchestrator.swift
+- Cue login callback/cookie extraction, Connect-RPC UserInfo/ListAgentsV2,
+  Engine.IO/Socket.IO session streaming and getSessionView history reconciliation
+  adapted from protocol_cue.rs at revision 8cc6a75:
+  - ios/BotLoft/Sources/Services/CueDirectProtocol.swift
+  - ios/BotLoft/Sources/Services/CueDirectClient.swift
+  - ios/BotLoft/Sources/Views/CueDirectLoginSheet.swift

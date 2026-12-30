@@ -54,6 +54,7 @@ struct ChatView: View {
     @State private var showHarkProjectsSheet = false
     @State private var showGeminiWebDirectLogin = false
     @State private var showDotDirectLogin = false
+    @State private var showCueDirectLogin = false
     @State private var showMuseDirectLogin = false
     /// Global y of the header's bottom edge / composer's top edge, for the edge scrims.
     @State private var chromeHeaderBottomY: CGFloat = 0
@@ -150,6 +151,9 @@ struct ChatView: View {
                 showGeminiWebDirectLogin = false
             }
         }
+        .sheet(isPresented: $showCueDirectLogin) {
+            CueDirectLoginSheet(store: store) { showCueDirectLogin = false }
+        }
         .sheet(isPresented: $showDotDirectLogin) {
             DotDirectLoginSheet(store: store) {
                 showDotDirectLogin = false
@@ -167,6 +171,7 @@ struct ChatView: View {
         let isDirectHark = store.isHarkDirectActive(for: bot)
         let isDirectGeminiWeb = store.isGeminiWebDirectActive(for: bot)
         let isDirectDot = store.isDotDirectActive(for: bot)
+        let isDirectCue = store.isCueDirectActive(for: bot)
         let isDirectMuse = store.isMuseDirectActive(for: bot)
         let canSend = store.canSend(to: bot)
         let canAttach = (isDirectHark && store.isHarkDirectSignedIn)
@@ -192,6 +197,9 @@ struct ChatView: View {
                     await store.refreshDotProfiles()
                     await store.refreshDotDirectHistory(for: bot, force: true)
                 }
+            }
+            if isDirectCue && store.isCueDirectSignedIn {
+                return { await store.refreshCueHistory(for: bot, force: true) }
             }
             if isDirectMuse && store.isMuseDirectSignedIn {
                 return {
@@ -232,6 +240,8 @@ struct ChatView: View {
                     await store.refreshGeminiWebConversations()
                     await store.refreshGeminiWebDirectHistory(for: bot, force: false)
                 }
+            } else if isDirectCue && store.isCueDirectSignedIn {
+                Task { await store.refreshCueHistory(for: bot, force: false) }
             } else if isDirectDot && store.isDotDirectSignedIn {
                 Task {
                     await store.refreshDotModels(force: false)
@@ -255,6 +265,8 @@ struct ChatView: View {
                     await store.refreshGeminiWebDirectHistory(for: bot, force: false)
                     await store.refreshGeminiWebConversations()
                 }
+            } else if isDirectCue && store.isCueDirectSignedIn {
+                Task { await store.refreshCueHistory(for: bot, force: false) }
             } else if isDirectDot && store.isDotDirectSignedIn {
                 Task {
                     await store.refreshDotProfiles()
@@ -328,6 +340,20 @@ struct ChatView: View {
                     .padding(.bottom, 6)
                 }
 
+                if isDirectCue && !store.isCueDirectSignedIn {
+                    Button(store.cueDirectAuthExpired ? "Cue sign-in expired · Sign in again" : "Sign in to Cue") {
+                        showCueDirectLogin = true
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 6)
+                } else if isDirectCue, let err = store.cueDirectStatusError, !err.isEmpty {
+                    directStatusErrorPill(err) { store.cueDirectStatusError = nil }
+                        .padding(.horizontal, 14).padding(.bottom, 6)
+                } else if isDirectCue, let credits = store.cueCredits {
+                    Text(credits).font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 14).padding(.bottom, 6)
+                }
+
                 if isDirectMuse && !store.isMuseDirectSignedIn {
                     MuseDirectAuthBanner(expired: store.museDirectAuthExpired) {
                         showMuseDirectLogin = true
@@ -357,6 +383,9 @@ struct ChatView: View {
                     await store.refreshGeminiWebConversations()
                     await store.refreshGeminiWebDirectHistory(for: bot)
                 }
+            }
+            .task(id: "\(bot.id)-\(bot.activeSessionId ?? "")-\(isDirectCue)-\(store.isCueDirectSignedIn)") {
+                if isDirectCue && store.isCueDirectSignedIn { await store.refreshCueHistory(for: bot) }
             }
             .task(id: "\(bot.id)-\(bot.activeSessionId ?? "")-\(isDirectDot)-\(store.isDotDirectSignedIn)-\(store.selectedDotModelId)") {
                 if isDirectDot && store.isDotDirectSignedIn {
