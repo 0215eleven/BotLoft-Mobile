@@ -202,6 +202,27 @@ class Relay:
                    or (nested.get("id") if isinstance(nested, dict) else None))
             if isinstance(sid, str) and IDENTIFIER.fullmatch(sid):
                 turn.native_conversation_id = sid
+        # Antigravity CLI (agy) stream-json: {"event":"init"|"step_update"|"result", ...}
+        agy_event = item.get("event")
+        if isinstance(agy_event, str):
+            if agy_event == "step_update":
+                su = item.get("step_update") or {}
+                sid = su.get("conversation_id")
+                if isinstance(sid, str) and IDENTIFIER.fullmatch(sid):
+                    turn.native_conversation_id = sid
+                if su.get("step_type") == "agent_response" and isinstance(su.get("text_delta"), str):
+                    return su["text_delta"]
+                return ""
+            if agy_event == "result":
+                res = item.get("result") or {}
+                sid = res.get("conversation_id")
+                if isinstance(sid, str) and IDENTIFIER.fullmatch(sid):
+                    turn.native_conversation_id = sid
+                if not turn.text and isinstance(res.get("response"), str):
+                    return res["response"]
+                return ""
+            if agy_event == "init":
+                return ""
         kind = item.get("type")
         event = item.get("event")
         if kind == "stream_event" and isinstance(event, dict):
