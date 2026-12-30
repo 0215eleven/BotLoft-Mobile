@@ -115,6 +115,15 @@ final class LocalRoomOrchestratorTests: XCTestCase {
         XCTAssertTrue(prompt.contains("What are the top risks?"))
     }
 
+    func testGeminiPromptBoundKeepsLatestUnicodeQuestionAndBudget() {
+        let question = "@Gemini Web 请核查最新结果"
+        let prompt = String(repeating: "中", count: 15_000) + question
+        let bounded = LocalRoomOrchestrator.boundedGeminiPrompt(prompt)
+        XCTAssertLessThanOrEqual(bounded.count, 6_000)
+        XCTAssertTrue(bounded.hasSuffix(question))
+        XCTAssertEqual(LocalRoomOrchestrator.boundedGeminiPrompt(question), question)
+    }
+
     func testGeminiRoomPromptBoundsHistoryWithoutChangingOtherMembers() {
         let messages = (0..<14).map { i in
             SyncedRoomMessage(id: "u\(i)", author: "User", text: String(repeating: "X", count: 1200), createdAt: Double(i))

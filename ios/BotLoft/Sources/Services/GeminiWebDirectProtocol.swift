@@ -150,7 +150,7 @@ public struct GeminiWebTurnSnapshot: Equatable, Sendable {
 }
 
 public enum GeminiWebBatchexecuteEvent {
-    case rpc(rpcId: String, payload: Any)
+    case rpc(rpcId: String, payload: Any, statusCode: Int?)
     case error(code: Int, rpcId: String?, message: String)
 }
 
@@ -1366,19 +1366,27 @@ public final class GeminiWebBatchexecuteParser {
             if tag == "wrb.fr" {
                 let rpcId = (envelope.count > 1 ? envelope[1] as? String : nil) ?? ""
                 let inner = envelope.count > 2 ? envelope[2] : nil
+                let statusCode: Int? = {
+                    guard envelope.count > 5 else { return nil }
+                    let raw = envelope[5]
+                    if let values = raw as? [Any] {
+                        if let number = values.first as? NSNumber { return number.intValue }
+                        if let nested = values.first as? [Any] { return (nested.first as? NSNumber)?.intValue }
+                    }
+                    return (raw as? NSNumber)?.intValue
+                }()
                 if let innerStr = inner as? String {
                     guard let innerData = innerStr.data(using: .utf8),
                           let innerObj = try? JSONSerialization.jsonObject(with: innerData, options: [.fragmentsAllowed]) else {
                         throw GeminiWebProtocolError.invalidFrame("Invalid inner JSON in Gemini Web batchexecute response")
                     }
-                    events.append(.rpc(rpcId: rpcId, payload: innerObj))
+                    if innerObj is NSNull, let statusCode {
+                        events.append(.error(code: statusCode, rpcId: rpcId, message: "Gemini Web returned no payload"))
+                    } else {
+                        events.append(.rpc(rpcId: rpcId, payload: innerObj, statusCode: statusCode))
+                    }
                 } else if inner == nil || inner is NSNull {
-                    let rawStatus = envelope.count > 5 ? envelope[5] : nil
-                    let code: Int = {
-                        if let arr = rawStatus as? [Any], let n = arr.first as? NSNumber { return n.intValue }
-                        if let n = rawStatus as? NSNumber { return n.intValue }
-                        return 0
-                    }()
+                    let code = statusCode ?? 0
                     let suffix = code != 0 ? " (RPC \(code))" : ""
                     events.append(.error(code: code, rpcId: rpcId, message: "Gemini Web \(rpcId.isEmpty ? "StreamGenerate" : rpcId) returned no payload\(suffix)"))
                 }

@@ -147,7 +147,7 @@ final class GeminiWebDirectTests: XCTestCase {
         XCTAssertEqual(events.count, 1)
 
         let acc = GeminiWebStreamAccumulator()
-        if case .rpc(_, let payload) = events[0] {
+        if case .rpc(_, let payload, _) = events[0] {
             let snap = acc.push(payload)
             XCTAssertEqual(snap?.conversationId, "c_conv1")
             XCTAssertEqual(snap?.responseId, "r_turn1")
@@ -174,7 +174,7 @@ final class GeminiWebDirectTests: XCTestCase {
         let events = try parser.push(String(wire[..<split])) + parser.push(String(wire[split...])) + parser.finish()
         let acc = GeminiWebStreamAccumulator()
         for event in events {
-            if case .rpc(_, let payload) = event { _ = acc.push(payload) }
+            if case .rpc(_, let payload, _) = event { _ = acc.push(payload) }
         }
         XCTAssertEqual(acc.snapshot(done: true)?.conversationId, "c_group")
         XCTAssertEqual(acc.snapshot(done: true)?.responseId, "r_group")
@@ -194,6 +194,31 @@ final class GeminiWebDirectTests: XCTestCase {
         XCTAssertEqual(code, 1050)
     }
 
+    func testNullPayloadFrameReportsNumericStatusWithoutExposingPayload() throws {
+        let outer = try XCTUnwrap(GeminiWebDirectProtocol.jsonString([
+            ["wrb.fr", NSNull(), NSNull(), NSNull(), NSNull(), [502]]
+        ]))
+        let parser = GeminiWebBatchexecuteParser()
+        let events = try parser.push("\(outer.utf8.count)\n\(outer)\n") + parser.finish()
+        guard case .error(let code, _, _) = events.first else { return XCTFail("Expected error frame") }
+        XCTAssertEqual(code, 502)
+        XCTAssertEqual(parser.takeFrameTags(), ["wrb.fr"])
+    }
+
+    func testEmptyCandidateFramePreservesStatusForDiagnostics() throws {
+        let outer = try XCTUnwrap(GeminiWebDirectProtocol.jsonString([
+            ["wrb.fr", NSNull(), "[]", NSNull(), NSNull(), [[502]]]
+        ]))
+        let parser = GeminiWebBatchexecuteParser()
+        let events = try parser.push("\(outer.utf8.count)\n\(outer)\n") + parser.finish()
+        guard case .rpc(_, let payload, let code) = events.first else { return XCTFail("Expected rpc frame") }
+        XCTAssertEqual(code, 502)
+        XCTAssertNil(GeminiWebStreamAccumulator().push(payload))
+        XCTAssertTrue(GeminiWebDirectError.connectionLost.isRoomRetryable)
+        XCTAssertTrue(GeminiWebDirectError.rejectedFrame(502).isRoomRetryable)
+        XCTAssertFalse(GeminiWebDirectError.unauthorized("expired").isRoomRetryable)
+    }
+
     func testReadbackOnlyConfirmsReplyToLatestExactPrompt() {
         func transcript(_ answer: String, lastUser: String = "[Group Chat] 你在吗") -> GeminiWebConversationTranscript {
             GeminiWebConversationTranscript(conversationId: "c_room", messages: [
@@ -210,9 +235,12 @@ final class GeminiWebDirectTests: XCTestCase {
     }
 
     func testGeminiFrameDiagnosticsRedactPayload() async {
-        await GeminiWebFrameLog.shared.record(event: .rpc(rpcId: "rpc-secret@example.com", payload: ["cookie": "private-token"]), answerLength: 9)
+        await GeminiWebFrameLog.shared.record(event: .rpc(rpcId: "rpc-secret@example.com", payload: ["cookie": "private-token"], statusCode: 1050), answerLength: 9)
+        await GeminiWebFrameLog.shared.recordRequest(promptCharacters: 50, requestBytes: 200,
+                                                       hasConversation: true, hasResponse: false, hasCandidate: false)
         let exported = await GeminiWebFrameLog.shared.export()
-        XCTAssertTrue(exported.contains("rpc=redacted answer_chars=9"))
+        XCTAssertTrue(exported.contains("rpc=redacted answer_chars=9 code=1050"))
+        XCTAssertTrue(exported.contains("prompt_chars=50 f_req_bytes=200 c=true r=false rc=false"))
         XCTAssertFalse(exported.contains("private-token"))
         XCTAssertFalse(exported.contains("secret@example.com"))
     }

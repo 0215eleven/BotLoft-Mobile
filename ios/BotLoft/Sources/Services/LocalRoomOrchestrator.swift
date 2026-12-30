@@ -337,7 +337,8 @@ public enum LocalRoomOrchestrator {
         } else {
             lines.append("Respond to the user's latest message: \(triggerText)")
         }
-        return lines.joined(separator: "\n")
+        let prompt = lines.joined(separator: "\n")
+        return member.platform == .geminiWeb ? boundedGeminiPrompt(prompt) : prompt
     }
 
     /// Hark only ever receives the user's own words. Replies other members posted since Hark
@@ -689,7 +690,16 @@ public enum LocalRoomOrchestrator {
             lines.append("")
         }
         lines.append(instruction)
-        return lines.joined(separator: "\n")
+        let prompt = lines.joined(separator: "\n")
+        return member.platform == .geminiWeb ? boundedGeminiPrompt(prompt) : prompt
+    }
+
+    static func boundedGeminiPrompt(_ prompt: String) -> String {
+        let maxCharacters = 6_000
+        guard prompt.count > maxCharacters else { return prompt }
+        let head = String(prompt.prefix(400))
+        let tail = String(prompt.suffix(5_500))
+        return head + "\n[Earlier group context omitted]\n" + tail
     }
 
     private static let codeFence = String(repeating: "\u{60}", count: 3)
@@ -840,11 +850,21 @@ public enum LocalRoomOrchestrator {
             guard let creds = context.geminiCredentials, creds.hasSigningCookie else {
                 throw LocalRoomError.notSignedIn(member.name)
             }
+            var verifiedCursor: GeminiWebTurnCursor?
+            if let existingSessionId, !existingSessionId.isEmpty,
+               let transcript = try? await GeminiWebDirectClient.shared.getConversation(
+                    credentials: creds, conversationId: existingSessionId
+               ), !transcript.messages.isEmpty,
+               let lastTurn = transcript.lastTurn,
+               GeminiWebDirectProtocol.normalizeConversationId(lastTurn.conversationId) ==
+                    GeminiWebDirectProtocol.normalizeConversationId(existingSessionId) {
+                verifiedCursor = lastTurn
+            }
             let snap = try await GeminiWebDirectClient.shared.streamMessage(
                 credentials: creds,
-                text: prompt,
-                conversationId: existingSessionId,
-                explicitCursor: nil,
+                text: boundedGeminiPrompt(prompt),
+                conversationId: verifiedCursor?.conversationId,
+                explicitCursor: verifiedCursor,
                 model: context.geminiModel,
                 attachments: [],
                 recoverEmpty: true
@@ -868,7 +888,7 @@ public enum LocalRoomOrchestrator {
                 throw LocalRoomError.noAnswer(member.name)
             }
             let nextSid = snap.conversationId.isEmpty
-                ? existingSessionId
+                ? verifiedCursor?.conversationId
                 : GeminiWebDirectProtocol.normalizeConversationId(snap.conversationId)
             return LocalRoomMemberReply(text: text, media: media, updatedSessionId: nextSid)
 
