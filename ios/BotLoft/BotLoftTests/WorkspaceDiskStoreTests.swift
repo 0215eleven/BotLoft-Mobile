@@ -145,7 +145,8 @@ final class WorkspaceDiskStoreTests: XCTestCase {
         await writer.save(snapshot)
 
         let reader = WorkspaceDiskStore(directory: storeDirectory)
-        let loaded = try XCTUnwrap(await reader.load())
+        let loadedSnapshot = await reader.load()
+        let loaded = try XCTUnwrap(loadedSnapshot)
         let messages = try XCTUnwrap(loaded.rooms?.first?.messages)
         XCTAssertEqual(messages.map(\.id), ["r1", "live1"])
         XCTAssertEqual(messages.last?.text, "half of an ans")
@@ -156,7 +157,8 @@ final class WorkspaceDiskStoreTests: XCTestCase {
         snapshot.rooms?[0].liveReply = nil
         snapshot.rooms?[0].messages.append(SyncedRoomMessage(id: "live1", author: "A", authorBotId: "bot_a", text: "half of an answer, done", createdAt: 5, final: true))
         await writer.save(snapshot)
-        let reloaded = try XCTUnwrap(await WorkspaceDiskStore(directory: storeDirectory).load())
+        let reloadedSnapshot = await WorkspaceDiskStore(directory: storeDirectory).load()
+        let reloaded = try XCTUnwrap(reloadedSnapshot)
         XCTAssertEqual(reloaded.rooms?.first?.messages.last?.text, "half of an answer, done")
         XCTAssertNil(reloaded.rooms?.first?.messages.last?.delivery)
     }
