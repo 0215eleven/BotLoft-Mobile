@@ -403,6 +403,9 @@ struct RoomChatView: View {
                     } : nil,
                     onChangeMode: room.isLocalRoom ? { mode in
                         store.setLocalRoomMode(roomId: room.id, mode: mode)
+                    } : nil,
+                    onUpdateMemory: room.isLocalRoom ? { memory in
+                        store.updateLocalRoomMemory(roomId: room.id, memory: memory)
                     } : nil
                 )
             }
@@ -882,6 +885,7 @@ private struct RoomInspectorSheet: View {
     var onRetryMember: ((SyncedRoomMember) -> Void)? = nil
     var onStopMember: ((SyncedRoomMember) -> Void)? = nil
     var onChangeMode: ((RoomReplyMode) -> Void)? = nil
+    var onUpdateMemory: ((RoomWorkingMemory) -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -977,6 +981,17 @@ private struct RoomInspectorSheet: View {
                             .font(ArkFont.regular(12))
                             .foregroundStyle(.secondary)
                     }
+                }
+
+                Section(String(localized: "Group Chat Memory")) {
+                    NavigationLink {
+                        RoomMemoryEditor(room: room, onSave: onUpdateMemory)
+                    } label: {
+                        Label(String(localized: "View and edit memory"), systemImage: "brain.head.profile")
+                    }
+                    Text(String(localized: "Only this group chat uses this memory; it is never sent to single chats."))
+                        .font(ArkFont.regular(11))
+                        .foregroundStyle(.secondary)
                 }
 
                 if !room.tasks.isEmpty {
@@ -1335,5 +1350,80 @@ struct CreateRoomSheet: View {
             }
         }
         .presentationDetents([.large])
+    }
+}
+
+private struct RoomMemoryEditor: View {
+    let room: SyncedRoom
+    let onSave: ((RoomWorkingMemory) -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @State private var decisions: String
+    @State private var constraints: String
+    @State private var artifacts: String
+    @State private var budget: Int
+    @State private var enabled: Bool
+
+    init(room: SyncedRoom, onSave: ((RoomWorkingMemory) -> Void)?) {
+        self.room = room
+        self.onSave = onSave
+        let memory = room.workingMemory
+        _decisions = State(initialValue: memory?.decisions.joined(separator: "\n") ?? "")
+        _constraints = State(initialValue: memory?.constraints.joined(separator: "\n") ?? "")
+        _artifacts = State(initialValue: memory?.artifacts.joined(separator: "\n") ?? "")
+        _budget = State(initialValue: max(400, memory?.promptBudget ?? 1_600))
+        _enabled = State(initialValue: memory?.promptBudget != 0)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                memoryField(String(localized: "Decisions"), text: $decisions)
+                memoryField(String(localized: "Constraints"), text: $constraints)
+                memoryField(String(localized: "Artifacts"), text: $artifacts)
+            } header: {
+                Text(String(localized: "Group Chat Memory"))
+            } footer: {
+                Text(String(localized: "Write one item per line. Up to 24 lines per section and 240 characters per line are saved."))
+            }
+            Section {
+                Toggle(String(localized: "Include in group chat prompts"), isOn: $enabled)
+                    .disabled(onSave == nil)
+                if enabled {
+                    Stepper(value: $budget, in: 400...4_000, step: 200) {
+                        Text(String.localizedStringWithFormat(String(localized: "Memory budget: %lld characters"), budget))
+                    }
+                    .disabled(onSave == nil)
+                }
+            } footer: {
+                Text(String(localized: "Only the saved memory is injected; existing chat history is not replaced."))
+            }
+        }
+        .navigationTitle(String(localized: "Group Chat Memory"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let onSave {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Save")) {
+                        onSave(RoomWorkingMemory(decisions: split(decisions), constraints: split(constraints),
+                                                 artifacts: split(artifacts), promptBudget: enabled ? budget : 0))
+                        dismiss()
+                    }
+                }
+            }
+        }
+    }
+
+    private func memoryField(_ title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.headline)
+            TextEditor(text: text)
+                .frame(minHeight: 90)
+                .disabled(onSave == nil)
+                .accessibilityLabel(title)
+        }
+    }
+
+    private func split(_ text: String) -> [String] {
+        text.components(separatedBy: .newlines)
     }
 }

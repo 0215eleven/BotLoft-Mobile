@@ -278,12 +278,14 @@ public enum LocalRoomOrchestrator {
         isFollowUpRelay: Bool
     ) -> String {
         if member.platform == .hark {
-            return buildHarkPrompt(
+            let prompt = buildHarkPrompt(
                 member: member,
                 history: history,
                 triggerText: triggerText,
                 isFollowUpRelay: isFollowUpRelay
             )
+            guard let memory = room.workingMemory?.promptBlock() else { return prompt }
+            return prompt + "\n\n" + memory
         }
 
         let teammates = room.members
@@ -296,6 +298,7 @@ public enum LocalRoomOrchestrator {
         if !room.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append("Goal: \(room.goal)")
         }
+        if let memory = room.workingMemory?.promptBlock() { lines.append(memory) }
         lines.append("You are \(member.name). Other agents in this room: \(teammates.isEmpty ? "none" : teammates).")
         if room.mode == "auto" {
             lines.append("Reply concisely as \(member.name). Only @mention another agent if you genuinely need them to follow up; otherwise conclude directly.")
@@ -642,7 +645,9 @@ public enum LocalRoomOrchestrator {
     ) -> String {
         let userWords = question?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if member.platform == .hark {
-            return userWords.isEmpty ? instruction : userWords + "\n\n" + instruction
+            let prompt = userWords.isEmpty ? instruction : userWords + "\n\n" + instruction
+            guard let memory = room.workingMemory?.promptBlock() else { return prompt }
+            return prompt + "\n\n" + memory
         }
 
         let teammates = room.members
@@ -653,6 +658,7 @@ public enum LocalRoomOrchestrator {
         if !room.goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             lines.append("Goal: \(room.goal)")
         }
+        if let memory = room.workingMemory?.promptBlock() { lines.append(memory) }
         lines.append("You are \(member.name). Other agents in this room: \(teammates.isEmpty ? "none" : teammates).")
 
         let recent = history

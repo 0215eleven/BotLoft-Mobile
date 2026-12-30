@@ -398,3 +398,16 @@
 "Message failed." = "消息发送失败。";
 "Reply interrupted." = "回复中断。";
 "Sign-in expired. Sign in again to continue." = "登录已过期，请重新登录。";
+
+/* Group Chat Memory */
+"Group Chat Memory" = "群聊记忆";
+"View and edit memory" = "查看与编辑记忆";
+"Only this group chat uses this memory; it is never sent to single chats." = "记忆只用于当前群聊，不会发送到单聊。";
+"Decisions" = "决定";
+"Constraints" = "约束";
+"Artifacts" = "产物";
+"Write one item per line. Up to 24 lines per section and 240 characters per line are saved." = "每行一项；每栏最多保留 24 行，每行 240 字符。";
+"Include in group chat prompts" = "发送群聊消息时附加记忆";
+"Memory budget: %lld characters" = "记忆预算：%lld 字符";
+"Only the saved memory is injected; existing chat history is not replaced." = "只注入保存的记忆，不会替换原有聊天记录。";
+"Save" = "保存";

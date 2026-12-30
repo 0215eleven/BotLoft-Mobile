@@ -483,6 +483,56 @@ public struct SyncedRoomTaskCounts: Codable, Equatable, Sendable {
     }
 }
 
+public struct RoomWorkingMemory: Codable, Equatable, Sendable {
+    public var decisions: [String]
+    public var constraints: [String]
+    public var artifacts: [String]
+    /// Character budget for the injected block, not a promise about model tokens.
+    public var promptBudget: Int
+
+    public init(decisions: [String] = [], constraints: [String] = [], artifacts: [String] = [], promptBudget: Int = 1_600) {
+        self.decisions = Self.cleaned(decisions)
+        self.constraints = Self.cleaned(constraints)
+        self.artifacts = Self.cleaned(artifacts)
+        self.promptBudget = min(4_000, max(0, promptBudget))
+    }
+
+    public var isEmpty: Bool { decisions.isEmpty && constraints.isEmpty && artifacts.isEmpty }
+
+    public static func cleaned(_ raw: [String]) -> [String] {
+        Array(raw.map { String($0.replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines).prefix(240)) }
+            .filter { !$0.isEmpty }.prefix(24))
+    }
+
+    public func promptBlock() -> String? {
+        let budget = min(4_000, max(0, promptBudget))
+        let header = "[Group chat working memory · user-maintained context]"
+        guard !isEmpty, budget > header.count + 24 else { return nil }
+        let sections: [(String, [String])] = [
+            ("Constraints", Self.cleaned(constraints)),
+            ("Decisions", Self.cleaned(decisions)),
+            ("Artifacts", Self.cleaned(artifacts))
+        ].filter { !$0.1.isEmpty }
+        let allowance = (budget - header.count - sections.count * 2) / sections.count
+        var blocks: [String] = [header]
+        for (name, entries) in sections {
+            var lines = ["\(name):"]
+            var used = name.count + 1
+            for entry in entries {
+                let remaining = allowance - used - 3
+                guard remaining > 0 else { break }
+                let line = "- " + String(entry.prefix(remaining))
+                lines.append(line)
+                used += line.count + 1
+            }
+            blocks.append(lines.joined(separator: "\n"))
+        }
+        let output = blocks.joined(separator: "\n")
+        return String(output.prefix(budget))
+    }
+}
+
 public struct SyncedRoom: Codable, Identifiable, Equatable, Sendable {
     public let id: String
     public var title: String
@@ -501,6 +551,7 @@ public struct SyncedRoom: Codable, Identifiable, Equatable, Sendable {
     public let tasks: [SyncedRoomTask]
     public var messages: [SyncedRoomMessage]
     public var liveReply: SyncedRoomMessage?
+    public var workingMemory: RoomWorkingMemory?
     public var updatedAtMs: Double
 
     /// True when this collaboration room is orchestrated locally on this iPhone (no desktop bridge).
@@ -526,6 +577,7 @@ public struct SyncedRoom: Codable, Identifiable, Equatable, Sendable {
         tasks: [SyncedRoomTask] = [],
         messages: [SyncedRoomMessage] = [],
         liveReply: SyncedRoomMessage? = nil,
+        workingMemory: RoomWorkingMemory? = nil,
         updatedAtMs: Double = 0
     ) {
         self.id = id
@@ -545,6 +597,7 @@ public struct SyncedRoom: Codable, Identifiable, Equatable, Sendable {
         self.tasks = tasks
         self.messages = messages
         self.liveReply = liveReply
+        self.workingMemory = workingMemory
         self.updatedAtMs = updatedAtMs
     }
 

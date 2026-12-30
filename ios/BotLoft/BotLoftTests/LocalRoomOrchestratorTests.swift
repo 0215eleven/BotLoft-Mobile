@@ -381,3 +381,72 @@ final class LocalRoomOrchestratorTests: XCTestCase {
         XCTAssertEqual(decoded.members[0].state, "done")
     }
 }
+
+final class RoomWorkingMemoryTests: XCTestCase {
+    private let member = SyncedRoomMember(botId: "cue", name: "Cue", platformId: PlatformId.cue.rawValue)
+
+    func testMemoryBudgetPreservesCategoriesAndCapsText() {
+        let memory = RoomWorkingMemory(
+            decisions: ["ship Thursday", String(repeating: "D", count: 1_000)],
+            constraints: ["no personal data"], artifacts: ["release notes URL"], promptBudget: 400)
+        let block = memory.promptBlock() ?? ""
+        XCTAssertLessThanOrEqual(block.count, 400)
+        XCTAssertTrue(block.contains("no personal data"))
+        XCTAssertTrue(block.contains("ship Thursday"))
+        XCTAssertTrue(block.contains("release notes URL"))
+        XCTAssertFalse(block.contains(String(repeating: "D", count: 300)))
+        XCTAssertNil(RoomWorkingMemory(decisions: ["keep"], promptBudget: 0).promptBlock())
+    }
+
+    func testMemoryInjectedIntoParallelRelayReviewAndHarkWithoutChangingLegacyPrompts() {
+        let memberHark = SyncedRoomMember(botId: "hark", name: "Hark", platformId: PlatformId.hark.rawValue)
+        let memory = RoomWorkingMemory(decisions: ["ship Thursday"], constraints: ["no personal data"],
+                                       artifacts: ["release notes URL"], promptBudget: 800)
+        for mode in ["manual", "auto", "review", "commander"] {
+            var room = SyncedRoom(id: "room_ios_test", title: "群聊", mode: mode, members: [member, memberHark])
+            let original = LocalRoomOrchestrator.buildMemberPrompt(room: room, member: member, history: [],
+                                                                   triggerText: "release?", isFollowUpRelay: false)
+            room.workingMemory = memory
+            let enriched = LocalRoomOrchestrator.buildMemberPrompt(room: room, member: member, history: [],
+                                                                   triggerText: "release?", isFollowUpRelay: false)
+            XCTAssertTrue(enriched.contains("ship Thursday"), mode)
+            XCTAssertFalse(original.contains("ship Thursday"), mode)
+            let staged = LocalRoomOrchestrator.buildStagedPrompt(room: room, member: member, history: [],
+                                                                 question: "release?", instruction: "review")
+            XCTAssertTrue(staged.contains("release notes URL"), mode)
+            let hark = LocalRoomOrchestrator.buildStagedPrompt(room: room, member: memberHark, history: [],
+                                                               question: "release?", instruction: "review")
+            XCTAssertTrue(hark.contains("no personal data"), mode)
+        }
+    }
+
+    func testMemorySurvivesWorkspaceSaveReloadAndLegacyRoomDecoding() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var snapshot = WorkspaceSnapshot.empty
+        snapshot.rooms = [
+            SyncedRoom(id: "room_ios_a", title: "群聊", workingMemory: RoomWorkingMemory(
+                decisions: ["keep the decision"], constraints: ["offline only"], artifacts: ["draft.pdf"], promptBudget: 1_000)),
+            SyncedRoom(id: "room_ios_b", title: "另一个群聊")
+        ]
+        let disk = WorkspaceDiskStore(directory: root)
+        await disk.save(snapshot)
+        let loaded = await WorkspaceDiskStore(directory: root).load()
+        XCTAssertEqual(loaded?.rooms?.first?.workingMemory, snapshot.rooms?.first?.workingMemory)
+        XCTAssertNil(loaded?.rooms?.last?.workingMemory)
+        let otherPrompt = LocalRoomOrchestrator.buildMemberPrompt(room: try XCTUnwrap(loaded?.rooms?.last), member: member,
+                                                                  history: [], triggerText: "question", isFollowUpRelay: false)
+        XCTAssertFalse(otherPrompt.contains("keep the decision"))
+        let json = try JSONEncoder().encode(SyncedRoom(id: "room_ios_legacy", title: "旧群聊"))
+        let decoded = try JSONDecoder().decode(SyncedRoom.self, from: json)
+        XCTAssertNil(decoded.workingMemory)
+    }
+
+    func testEditorNormalizationTrimsLimits() {
+        let memory = RoomWorkingMemory(decisions: ["  first  ", "", String(repeating: "X", count: 300)],
+                                       constraints: (0..<30).map { "item \($0)" }, artifacts: [])
+        XCTAssertEqual(memory.decisions.first, "first")
+        XCTAssertEqual(memory.decisions.last?.count, 240)
+        XCTAssertEqual(memory.constraints.count, 24)
+    }
+}

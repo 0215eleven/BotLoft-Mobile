@@ -211,6 +211,17 @@ extension BotLoftStore {
         saveCacheToDisk()
     }
 
+    public func updateLocalRoomMemory(roomId: String, memory: RoomWorkingMemory) {
+        guard snapshot.collaborationRooms.contains(where: { $0.id == roomId && $0.isLocalRoom }) else { return }
+        let cleaned = RoomWorkingMemory(decisions: memory.decisions, constraints: memory.constraints,
+                                        artifacts: memory.artifacts, promptBudget: memory.promptBudget)
+        mutateRoom(roomId: roomId) { room in
+            room.workingMemory = cleaned.isEmpty ? nil : cleaned
+            room.updatedAtMs = Date().timeIntervalSince1970 * 1000
+        }
+        scheduleCacheSave()
+    }
+
     public static let maxRoomTitleLength = 60
 
     /// Renames an on-device room. Empty or unchanged names are ignored.
