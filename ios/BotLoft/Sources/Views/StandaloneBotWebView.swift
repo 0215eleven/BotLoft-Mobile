@@ -132,6 +132,7 @@ struct StandaloneBotWebView: View {
         }
         .onDisappear {
             DrawerGestureGate.shared.contentOwnsLeftEdge = false
+            WebBotSessionPool.shared.markInactive(botId: botId)
             session.captureSnapshot()
         }
         .confirmationDialog(String(localized: "Remove Standalone Bot?"), isPresented: $confirmDelete, titleVisibility: .visible) {
@@ -514,6 +515,7 @@ final class WebBotSessionPool {
 
     private var sessions: [String: WebBotSession] = [:]
     private var accessOrder: [String] = []
+    private var prewarmedBotIds = Set<String>()
     private var activeBotId: String?
     private var roomProtectedBotIds: Set<String> = []
     private var resignObserver: NSObjectProtocol?
@@ -557,9 +559,28 @@ final class WebBotSessionPool {
     }
 
     func markActive(botId: String) {
+        prewarmedBotIds.remove(botId)
         activeBotId = botId
         touch(botId: botId)
         enforceLRUCap()
+    }
+
+    func markInactive(botId: String) {
+        if activeBotId == botId { activeBotId = nil }
+    }
+
+    func releaseInactiveSessions() {
+        for botId in WebPoolPlanner.inactiveEvictionIds(
+            accessOrder: accessOrder, activeBotId: activeBotId,
+            protectedBotIds: roomProtectedBotIds, eligibleBotIds: prewarmedBotIds
+        ) {
+            if let session = sessions.removeValue(forKey: botId) {
+                session.captureSnapshot()
+                session.tearDown()
+            }
+            accessOrder.removeAll { $0 == botId }
+            prewarmedBotIds.remove(botId)
+        }
     }
 
     /// Gently prewarms up to 2 high-priority standalone web bots (prioritizing Hark) after app launch.
@@ -575,6 +596,7 @@ final class WebBotSessionPool {
             let raw = bot.standaloneUrl ?? bot.platformId.defaultHomeUrl
             let url = URL(string: raw) ?? WebSiteProfile.profile(for: bot.platformId).homeURL
             _ = session(for: bot.id, platform: bot.platformId, initialUrl: url)
+            prewarmedBotIds.insert(bot.id)
         }
     }
 
@@ -608,6 +630,7 @@ final class WebBotSessionPool {
 
     func remove(botId: String) {
         roomProtectedBotIds.remove(botId)
+        prewarmedBotIds.remove(botId)
         if let s = sessions.removeValue(forKey: botId) {
             s.tearDown()
         }
@@ -662,6 +685,7 @@ final class WebBotSessionPool {
             activeBotId: activeBotId
         )
         for victimId in victims where !roomProtectedBotIds.contains(victimId) {
+            prewarmedBotIds.remove(victimId)
             if let session = sessions.removeValue(forKey: victimId) {
                 session.captureSnapshot()
                 session.tearDown()

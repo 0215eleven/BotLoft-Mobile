@@ -188,6 +188,7 @@ public final class BotLoftStore {
      var geminiWebDirectTasks: [String: Task<Void, Never>] = [:]
      var geminiWebDirectGeneration: [String: UInt64] = [:]
      var geminiWebKeepaliveTask: Task<Void, Never>?
+    var geminiWebKeepaliveHandlerReady = false
      var didRequestNotificationPermission = false
     /// Replaced in tests so they never touch the system notification settings.
     @ObservationIgnored var notificationPermission = NotificationPermissionRequester.live
@@ -248,7 +249,6 @@ public final class BotLoftStore {
             self.localRoomSessionMap = decoded
         }
         restoreDotNativeBindings()
-        if cueDirectCredentials != nil { Task { await refreshCueAgents() } }
         let store = diskStore
         Task { @MainActor [weak self] in
             let loaded = await store.load()
@@ -273,7 +273,8 @@ public final class BotLoftStore {
                 }
             }
             await MainActor.run {
-                self?.startGeminiWebKeepalive()
+                self?.geminiWebKeepaliveHandlerReady = true
+                if self?.isWorkspaceLoaded == true { self?.startGeminiWebKeepalive() }
             }
         }
     }
@@ -907,6 +908,9 @@ public final class BotLoftStore {
     }
 
     public func stopGeneration(for bot: SyncedBot) {
+        if isCueDirectActive(for: bot) || isDotDirectActive(for: bot) || isGeminiWebDirectActive(for: bot) {
+            flushPendingChatPartial(botId: bot.id)
+        }
         bumpHarkDirectGeneration(for: bot.id)
         harkDirectWatchTokens.removeValue(forKey: bot.id)
         if let watchTask = harkDirectWatchTasks.removeValue(forKey: bot.id) {

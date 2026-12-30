@@ -315,6 +315,13 @@ public enum WebPoolPlanner {
         return score
     }
 
+    public static func inactiveEvictionIds(
+        accessOrder: [String], activeBotId: String?, protectedBotIds: Set<String>,
+        eligibleBotIds: Set<String>
+    ) -> [String] {
+        accessOrder.filter { eligibleBotIds.contains($0) && $0 != activeBotId && !protectedBotIds.contains($0) }
+    }
+
     /// Returns the bot IDs that should be evicted from the live WKWebView pool when capacity is exceeded.
     /// `accessOrder` is oldest-first (`first` = least recently used, `last` = most recently used).
     /// Never evicts `activeBotId`.

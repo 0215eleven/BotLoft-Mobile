@@ -30,6 +30,7 @@ extension BotLoftStore {
     public func signOutCueDirect() {
         for task in cueDirectTasks.values { task.cancel() }
         cueDirectTasks.removeAll()
+        for botId in cueDirectGeneration.keys { pendingDeltas.removeValue(forKey: botId) }
         for task in cueReconcileTasks.values { task.cancel() }
         cueReconcileTasks.removeAll()
         for key in cueDirectGeneration.keys { cueDirectGeneration[key, default: 0] &+= 1 }
@@ -209,6 +210,7 @@ extension BotLoftStore {
         guard isCueDirectActive(for: bot) else { return }
         cueDirectGeneration[bot.id, default: 0] &+= 1
         cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
+        pendingDeltas.removeValue(forKey: bot.id)
         cueReconcileTasks.removeValue(forKey: bot.id)?.cancel()
         typingByBotId[bot.id] = false
         cuePendingByBotId.removeValue(forKey: bot.id)
@@ -305,6 +307,7 @@ extension BotLoftStore {
               pending.checkpoint.sessionId == bot.activeSessionId else { return }
         cueDirectGeneration[bot.id, default: 0] &+= 1
         cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
+        flushPendingChatPartial(botId: bot.id)
         typingByBotId[bot.id] = false
         cueReconcileTasks.removeValue(forKey: bot.id)?.cancel()
         cuePendingByBotId.removeValue(forKey: bot.id)
@@ -356,12 +359,13 @@ extension BotLoftStore {
                 } onPartial: { partial in
                     await MainActor.run {
                         guard self.cueDirectGeneration[botId] == generation else { return }
-                        self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
+                        self.enqueueChatPartial(botId: botId, message: SyncedMessage(id: replyId,
                             botId: botId, accountId: bot.activeAccountId, role: "bot", text: partial,
                             createdAt: Date().timeIntervalSince1970 * 1000))
                     }
                 }
                 guard self.cueDirectGeneration[botId] == generation else { return }
+                self.pendingDeltas.removeValue(forKey: botId)
                 self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
                     botId: botId, accountId: bot.activeAccountId, role: "bot", text: result.text,
                     createdAt: Date().timeIntervalSince1970 * 1000))
@@ -378,6 +382,7 @@ extension BotLoftStore {
                 guard self.cueDirectGeneration[botId] == generation else { return }
                 self.cueDirectStatusError = "Cue reply not confirmed yet; checking the original turn."
                 if !partial.isEmpty {
+                    self.pendingDeltas.removeValue(forKey: botId)
                     self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
                         botId: botId, accountId: bot.activeAccountId, role: "bot", text: partial,
                         createdAt: Date().timeIntervalSince1970 * 1000))
@@ -387,10 +392,12 @@ extension BotLoftStore {
                 self.scheduleCueReconciliation(botId: botId)
             } catch is CancellationError {
                 if self.cueDirectGeneration[botId] == generation {
+                    self.flushPendingChatPartial(botId: botId)
                     self.scheduleCueReconciliation(botId: botId)
                 }
             } catch {
                 guard self.cueDirectGeneration[botId] == generation else { return }
+                self.flushPendingChatPartial(botId: botId)
                 self.cueDirectStatusError = error.localizedDescription
                 if case CueDirectError.unauthorized = error { self.cueDirectAuthExpired = true }
                 self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id,

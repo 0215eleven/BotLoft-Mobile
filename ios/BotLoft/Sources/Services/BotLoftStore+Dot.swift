@@ -52,6 +52,7 @@ extension BotLoftStore {
             bumpDotDirectGeneration(for: botId)
         }
         dotDirectTasks.removeAll()
+        for botId in allBotIds { pendingDeltas.removeValue(forKey: botId) }
         dotDirectActiveDotIdByBotId.removeAll()
         dotNativeThreadByBotId.removeAll()
         dotNativePendingByBotId.removeAll()
@@ -215,6 +216,7 @@ extension BotLoftStore {
 
     public func startNewDotConversation(for bot: SyncedBot) async {
         guard isDotDirectActive(for: bot) else { return }
+        pendingDeltas.removeValue(forKey: bot.id)
         bumpDotDirectGeneration(for: bot.id)
         dotDirectTasks.removeValue(forKey: bot.id)?.cancel()
         typingByBotId[bot.id] = false
@@ -415,6 +417,7 @@ extension BotLoftStore {
             }
         }
 
+        pendingDeltas.removeValue(forKey: bot.id)
         let generation = bumpDotDirectGeneration(for: bot.id)
         dotDirectTasks.removeValue(forKey: bot.id)?.cancel()
 
@@ -478,7 +481,7 @@ extension BotLoftStore {
                                 createdAt: placeholderReply.createdAt,
                                 tools: partial.tools.isEmpty ? nil : partial.tools
                             )
-                            self.appendOrUpdateMessage(botId: botId, message: msg)
+                            self.enqueueChatPartial(botId: botId, message: msg)
                         }
                     }
 
@@ -486,6 +489,7 @@ extension BotLoftStore {
                     self.dotNativeThreadByBotId[botId] = finalUpdate.threadId
                     self.dotNativePendingByBotId.removeValue(forKey: botId)
                     self.persistDotNativeBindings()
+                    self.pendingDeltas.removeValue(forKey: botId)
                     self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "sent", error: nil)
                     let finalMsg = SyncedMessage(
                         id: finalUpdate.messageId.isEmpty ? replyId : finalUpdate.messageId,
@@ -565,6 +569,9 @@ extension BotLoftStore {
                     onActivity: { [weak self] label in
                         await MainActor.run {
                             guard let self, (self.dotDirectGeneration[botId] ?? 0) == generation else { return }
+                            if let label, !label.isEmpty {
+                                self.flushPendingChatPartial(botId: botId)
+                            }
                             if let label, !label.isEmpty,
                                let idx = self.snapshot.messages[botId]?.firstIndex(where: { $0.id == replyId }) {
                                 self.snapshot.messages[botId]?[idx].tools = [

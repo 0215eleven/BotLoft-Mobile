@@ -429,3 +429,51 @@ final class SyncProtocolTests: XCTestCase {
         XCTAssertNil(decoded.rooms)
     }
 }
+
+@MainActor
+final class LongChatUpdatePerformanceTests: XCTestCase {
+    private func messages(count: Int) -> [SyncedMessage] {
+        (0..<count).map { index in
+            SyncedMessage(id: "m-\(index)", botId: "bot", accountId: "acc",
+                          role: index.isMultiple(of: 2) ? "user" : "bot",
+                          text: "historical message \(index)", createdAt: Double(index))
+        }
+    }
+
+    func testStreamingFastPathDoesNotHideChangesToOlderRows() {
+        let original = messages(count: 1_000)
+        let ids = original.map { UIKitChatCollectionView.ChatRowID.message($0.id) } + [.typing]
+        let cached = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
+        var streaming = original
+        streaming[999].text = "updated reply"
+        if case .last(let message) = UIKitChatCollectionView.streamingUpdate(
+            messages: streaming, rowIds: ids, previousById: cached, isTyping: true
+        ) {
+            XCTAssertEqual(message.id, "m-999")
+        } else { XCTFail("Latest reply should update in place") }
+
+        streaming[0].text = "older message edited"
+        if case .fullDiff = UIKitChatCollectionView.streamingUpdate(
+            messages: streaming, rowIds: ids, previousById: cached, isTyping: true
+        ) {} else { XCTFail("Earlier edits must use a full diff") }
+
+        if case .fullDiff = UIKitChatCollectionView.streamingUpdate(
+            messages: original, rowIds: ids, previousById: cached, isTyping: false
+        ) {} else { XCTFail("Typing row changes must use a full diff") }
+    }
+
+    func testLargeConversationStreamingClassificationBenchmark() {
+        let original = messages(count: 5_000)
+        let ids = original.map { UIKitChatCollectionView.ChatRowID.message($0.id) } + [.typing]
+        let cached = Dictionary(uniqueKeysWithValues: original.map { ($0.id, $0) })
+        var streaming = original
+        streaming[4_999].text = "new streamed text"
+        measure {
+            for _ in 0..<30 {
+                _ = UIKitChatCollectionView.streamingUpdate(
+                    messages: streaming, rowIds: ids, previousById: cached, isTyping: true
+                )
+            }
+        }
+    }
+}
