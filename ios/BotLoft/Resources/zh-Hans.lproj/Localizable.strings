@@ -434,3 +434,7 @@
 "Cue.LocalClear.Title" = "仅清除本机 Cue 记录？";
 "Cue.LocalClear.Action" = "仅清本机记录";
 "Cue.LocalClear.Warning" = "云端会话仍保留；这不会在服务端新建会话。Cue 上正在生成的回复仍可能完成。";
+
+/* Antigravity relay */
+"Antigravity.Relay.Section" = "Antigravity 原生中转（本机）";
+"Antigravity.Relay.ConfigureHint" = "填写 HTTPS 中转地址和令牌。";

@@ -55,6 +55,8 @@ struct ChatView: View {
     @State private var showGeminiWebDirectLogin = false
     @State private var showDotDirectLogin = false
     @State private var showCueDirectLogin = false
+    @State private var showAntigravityRelaySetup = false
+    @State private var showIgnoreAntigravityPendingConfirm = false
     @State private var showIgnoreCuePendingConfirm = false
     @State private var showClearCueLocalConfirm = false
     @State private var showMuseDirectLogin = false
@@ -156,6 +158,18 @@ struct ChatView: View {
         .sheet(isPresented: $showCueDirectLogin) {
             CueDirectLoginSheet(store: store) { showCueDirectLogin = false }
         }
+        .sheet(isPresented: $showAntigravityRelaySetup) {
+            AntigravityRelaySetupSheet(store: store) { showAntigravityRelaySetup = false }
+        }
+        .confirmationDialog("Ignore the unconfirmed relay turn?",
+                            isPresented: $showIgnoreAntigravityPendingConfirm, titleVisibility: .visible) {
+            Button("Ignore and Continue", role: .destructive) {
+                if let bot { store.ignoreAntigravityPending(for: bot) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The relay turn may still finish. Ignoring does not resend it; a manual retry could duplicate output.")
+        }
         .confirmationDialog(
             String(localized: "Cue.Pending.IgnoreTitle", defaultValue: "Ignore the unconfirmed Cue turn?"),
             isPresented: $showIgnoreCuePendingConfirm, titleVisibility: .visible
@@ -196,6 +210,7 @@ struct ChatView: View {
         let isDirectGeminiWeb = store.isGeminiWebDirectActive(for: bot)
         let isDirectDot = store.isDotDirectActive(for: bot)
         let isDirectCue = store.isCueDirectActive(for: bot)
+        let isDirectAntigravity = store.isAntigravityRelayActive(for: bot)
         let isDirectMuse = store.isMuseDirectActive(for: bot)
         let canSend = store.canSend(to: bot)
         let canAttach = (isDirectHark && store.isHarkDirectSignedIn)
@@ -224,6 +239,9 @@ struct ChatView: View {
             }
             if isDirectCue && store.isCueDirectSignedIn {
                 return { await store.refreshCueHistory(for: bot, force: true) }
+            }
+            if isDirectAntigravity && store.isAntigravityRelaySignedIn {
+                return { await store.reconcileAntigravityTurn(for: bot) }
             }
             if isDirectMuse && store.isMuseDirectSignedIn {
                 return {
@@ -395,6 +413,25 @@ struct ChatView: View {
                     }
                 }
 
+                if isDirectAntigravity && !store.isAntigravityRelaySignedIn {
+                    Button("Configure Antigravity relay") { showAntigravityRelaySetup = true }
+                        .padding(.horizontal, 14).padding(.bottom, 6)
+                } else if isDirectAntigravity {
+                    if let error = store.antigravityRelayStatusError, !error.isEmpty {
+                        directStatusErrorPill(error) { store.antigravityRelayStatusError = nil }
+                            .padding(.horizontal, 14).padding(.bottom, 6)
+                    }
+                    if store.antigravityPendingByBotId[bot.id] != nil {
+                        HStack(spacing: 8) {
+                            Button("Check original") { Task { await store.reconcileAntigravityTurn(for: bot) } }
+                                .buttonStyle(.bordered)
+                            Button("Ignore and Continue") { showIgnoreAntigravityPendingConfirm = true }
+                                .buttonStyle(.bordered)
+                        }
+                        .font(ArkFont.medium(11)).padding(.horizontal, 14).padding(.bottom, 6)
+                    }
+                }
+
                 if isDirectMuse && !store.isMuseDirectSignedIn {
                     MuseDirectAuthBanner(expired: store.museDirectAuthExpired) {
                         showMuseDirectLogin = true
@@ -429,6 +466,14 @@ struct ChatView: View {
                 if isDirectCue && store.isCueDirectSignedIn {
                     if store.cueAgents.isEmpty { await store.refreshCueAgents() }
                     await store.refreshCueHistory(for: bot)
+                }
+            }
+            .task(id: "\(bot.id)-\(isDirectAntigravity)-\(store.isAntigravityRelaySignedIn)") {
+                if isDirectAntigravity && store.isAntigravityRelaySignedIn {
+                    if store.antigravityModels.isEmpty { await store.refreshAntigravityModels() }
+                    if store.antigravityPendingByBotId[bot.id] != nil {
+                        await store.reconcileAntigravityTurn(for: bot)
+                    }
                 }
             }
             .task(id: "\(bot.id)-\(bot.activeSessionId ?? "")-\(isDirectDot)-\(store.isDotDirectSignedIn)-\(store.selectedDotModelId)") {
@@ -675,6 +720,7 @@ struct ChatView: View {
             let showSwitcherPill = (store.isMuseDirectActive(for: bot) && store.isMuseDirectSignedIn)
                 || (store.isDotDirectActive(for: bot) && store.isDotDirectSignedIn)
                 || (store.isCueDirectActive(for: bot) && store.isCueDirectSignedIn)
+                || (store.isAntigravityRelayActive(for: bot) && store.isAntigravityRelaySignedIn)
                 || (store.isGeminiWebDirectActive(for: bot) && store.isGeminiWebDirectSignedIn)
 
             if showSwitcherPill {
@@ -713,7 +759,13 @@ struct ChatView: View {
                         if bot.platformId.supportsQuickNewSession {
                             Button {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                                store.startNewSession(for: bot)
+                                if store.isAntigravityRelayActive(for: bot) {
+                                    if let fresh = store.createNewAntigravityConversation(for: bot) {
+                                        onSwitchBot?(fresh.id)
+                                    }
+                                } else {
+                                    store.startNewSession(for: bot)
+                                }
                             } label: {
                                 Image(systemName: "square.and.pencil")
                                     .font(.system(size: 14, weight: .medium))
@@ -740,9 +792,49 @@ struct ChatView: View {
             dotDirectControlsBar(for: bot)
         } else if store.isCueDirectActive(for: bot) {
             cueDirectAgentMenu
+        } else if store.isAntigravityRelayActive(for: bot) {
+            antigravityModelMenu(for: bot)
         } else {
             geminiWebDirectControlsBar(for: bot)
         }
+    }
+
+    private func antigravityModelMenu(for bot: SyncedBot) -> some View {
+        let selected = store.antigravityModel(for: bot)
+        let title = store.antigravityModels.first(where: { $0.id == selected })?.name ?? selected
+        return Menu {
+            ForEach(["Gemini", "Claude", "Other"], id: \.self) { group in
+                if store.antigravityModels.contains(where: { $0.group == group }) {
+                    Section(group) {
+                        ForEach(store.antigravityModels.filter { $0.group == group }) { model in
+                            Button {
+                                store.selectAntigravityModel(model.id, for: bot)
+                            } label: {
+                                if selected == model.id {
+                                    Label(model.name, systemImage: "checkmark")
+                                } else {
+                                    Text(model.name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Button("Refresh models", systemImage: "arrow.clockwise") {
+                Task { await store.refreshAntigravityModels() }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(title).lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+            }
+            .font(ArkFont.medium(11))
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 11)
+            .frame(height: 36)
+            .liquidGlassCapsule(interactive: true)
+        }
+        .accessibilityLabel("Select Antigravity model")
     }
 
     private var cueDirectAgentMenu: some View {
@@ -1320,6 +1412,9 @@ struct ChatView: View {
                 return String(localized: "Hark.Direct.ExpiredBadge", defaultValue: "Direct · Expired")
             }
             return String(localized: "Hark.Direct.SignInBadge", defaultValue: "Direct · Sign In")
+        }
+        if store.isAntigravityRelayActive(for: bot) {
+            return store.isAntigravityRelaySignedIn ? "Direct · Relay" : "Relay · Configure"
         }
         if store.isCueDirectActive(for: bot) {
             if store.isCueDirectSignedIn {

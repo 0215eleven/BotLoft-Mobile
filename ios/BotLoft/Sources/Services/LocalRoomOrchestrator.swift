@@ -7,6 +7,9 @@ public struct LocalRoomDirectContext: Sendable {
     public let geminiModel: GeminiWebModelOption?
     public let cueCredentials: CueDirectCredentials?
     public let cueSessions: [String: String]
+    public let antigravityCredentials: AntigravityRelayCredentials?
+    public let antigravityAgent: String?
+    public let antigravityRoomModels: [String: String]
     public let dotCredentials: DotDirectCredentials?
     public let dotModelId: String
     public let dotProfile: DotDirectProfile?
@@ -22,6 +25,9 @@ public struct LocalRoomDirectContext: Sendable {
         geminiModel: GeminiWebModelOption?,
         cueCredentials: CueDirectCredentials? = nil,
         cueSessions: [String: String] = [:],
+        antigravityCredentials: AntigravityRelayCredentials? = nil,
+        antigravityAgent: String? = nil,
+        antigravityRoomModels: [String: String] = [:],
         dotCredentials: DotDirectCredentials?,
         dotModelId: String,
         dotProfile: DotDirectProfile?,
@@ -34,6 +40,9 @@ public struct LocalRoomDirectContext: Sendable {
         self.geminiModel = geminiModel
         self.cueCredentials = cueCredentials
         self.cueSessions = cueSessions
+        self.antigravityCredentials = antigravityCredentials
+        self.antigravityAgent = antigravityAgent
+        self.antigravityRoomModels = antigravityRoomModels
         self.dotCredentials = dotCredentials
         self.dotModelId = dotModelId
         self.dotProfile = dotProfile
@@ -869,6 +878,39 @@ public enum LocalRoomOrchestrator {
             let result = try await CueDirectClient.shared.send(credentials: credentials, sessionId: sessionId,
                 text: prompt, onCheckpoint: { _ in }, onPartial: onPartialText)
             return LocalRoomMemberReply(text: result.text, updatedSessionId: sessionId)
+
+        case .antigravity:
+            guard let credentials = context.antigravityCredentials else {
+                throw LocalRoomError.notSignedIn(member.name)
+            }
+            let conversation = existingSessionId ?? "agroom_\(UUID().uuidString.lowercased())"
+            let turnId = UUID().uuidString.lowercased()
+            let text: String
+            do {
+                text = try await AntigravityRelayClient.shared.send(
+                    credentials: credentials, conversationId: conversation, turnId: turnId,
+                    text: prompt, agent: context.antigravityAgent,
+                    model: context.antigravityRoomModels[member.botId] ?? AntigravityRelayModel.defaultId,
+                    onPartial: onPartialText
+                )
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                var recovered: String?
+                for _ in 0..<3 {
+                    guard let readback = try? await AntigravityRelayClient.shared.readback(
+                        credentials: credentials, turnId: turnId
+                    ), readback.conversationId == conversation else { break }
+                    if readback.status == "done" { recovered = readback.text; break }
+                    if readback.status != "running" && readback.status != "queued" { break }
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                }
+                guard let recovered else { throw error }
+                text = recovered
+            }
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw LocalRoomError.emptyReply(member.name)
+            }
+            return LocalRoomMemberReply(text: text, updatedSessionId: conversation)
 
         case .dot:
             guard let creds = context.dotCredentials, creds.isUsableOrRefreshable() else {

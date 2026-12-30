@@ -26,12 +26,14 @@ enum BotLoftTab: Hashable, CaseIterable {
 enum PlatformPickDestination: Equatable {
     case unavailable
     case cueDirect
+    case antigravityDirect
     case connectionChoice
     case web
 
     static func destination(for platform: PlatformId) -> Self {
         if platform == .orca || platform == .hermes { return .unavailable }
         if platform == .cue { return .cueDirect }
+        if platform == .antigravity { return .antigravityDirect }
         return platform.supportsNativeMobileDirect ? .connectionChoice : .web
     }
 }
@@ -463,6 +465,9 @@ struct RootTabView: View {
         case .cueDirect:
             if let bot = store.ensureLocalNativeBot(for: .cue) { openChat(bot.id) }
             else { present(.directLogin(.cue)) }
+        case .antigravityDirect:
+            if let bot = store.ensureLocalNativeBot(for: .antigravity) { openChat(bot.id) }
+            else { present(.directLogin(.antigravity)) }
         case .connectionChoice:
             present(.connectionChoice(platform))
         case .web:
@@ -693,6 +698,8 @@ private struct DirectLoginSheetRouter: View {
             DotDirectLoginSheet(store: store, onDismiss: onDismiss)
         case .cue:
             CueDirectLoginSheet(store: store, onDismiss: onDismiss)
+        case .antigravity:
+            AntigravityRelaySetupSheet(store: store, onDismiss: onDismiss)
         case .metaMuse:
             MuseDirectLoginSheet(store: store, onDismiss: onDismiss)
         default:

@@ -85,13 +85,15 @@ extension BotLoftStore {
     var decisionInboxItems: [DecisionInboxItem] {
         DecisionInboxModel.items(
             snapshot: snapshot,
-            cuePending: cuePendingByBotId.mapValues { $0.checkpoint.userMessageId },
+            cuePending: cuePendingByBotId.mapValues { $0.checkpoint.userMessageId }
+                .merging(antigravityPendingByBotId.mapValues { $0.turnId }) { first, _ in first },
             dotPending: dotNativePendingByBotId.mapValues { $0.userMessageId },
             expired: Set([
                 harkDirectAuthExpired ? PlatformId.hark : nil,
                 geminiWebDirectAuthExpired ? .geminiWeb : nil,
                 dotDirectAuthExpired ? .dot : nil,
-                cueDirectAuthExpired ? .cue : nil
+                cueDirectAuthExpired ? .cue : nil,
+                antigravityRelayAuthExpired ? .antigravity : nil
             ].compactMap { $0 }),
             activeBots: Set(typingByBotId.filter { $0.value }.map(\.key))
         )
@@ -102,6 +104,7 @@ extension BotLoftStore {
               let bot = snapshot.bots.first(where: { $0.id == id }) else { return }
         switch bot.platformId {
         case .cue: await refreshCueHistory(for: bot, force: true)
+        case .antigravity: await reconcileAntigravityTurn(for: bot)
         case .dot: await refreshDotDirectHistory(for: bot, force: true)
         case .hark: await refreshHarkDirectHistory(for: bot, force: true)
         case .geminiWeb: await refreshGeminiWebDirectHistory(for: bot, force: true)
@@ -114,6 +117,7 @@ extension BotLoftStore {
         switch item.kind {
         case .chat(let id, let messageId, let canResend) where canResend:
             guard cuePendingByBotId[id] == nil, dotNativePendingByBotId[id] == nil,
+                  antigravityPendingByBotId[id] == nil,
                   let bot = snapshot.bots.first(where: { $0.id == id }), !bot.isStandaloneWeb,
                   let message = snapshot.messages[id]?.first(where: { $0.id == messageId && $0.delivery == "failed" && $0.isUser }),
                   message.media?.isEmpty != false, canSend(to: bot) else { return false }

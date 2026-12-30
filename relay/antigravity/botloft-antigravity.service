@@ -1,0 +1,20 @@
+[Unit]
+Description=BotLoft Antigravity local relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=agy2430
+WorkingDirectory=/home/agy2430
+EnvironmentFile=/etc/botloft-antigravity.env
+ExecStart=/usr/bin/python3 /opt/botloft-antigravity/server.py --host 127.0.0.1 --port 8765
+Restart=on-failure
+RestartSec=3
+KillMode=control-group
+NoNewPrivileges=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

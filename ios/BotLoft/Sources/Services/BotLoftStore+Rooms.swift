@@ -423,7 +423,7 @@ extension BotLoftStore {
         }
     }
 
-     func buildLocalRoomDirectContext() -> LocalRoomDirectContext {
+     func buildLocalRoomDirectContext(roomId: String) -> LocalRoomDirectContext {
         var singleChatDotRoomIds = Set<String>()
         for bot in snapshot.bots where bot.platformId == .dot && !bot.isStandaloneWeb {
             if let sid = bot.activeSessionId, !sid.isEmpty {
@@ -443,6 +443,12 @@ extension BotLoftStore {
                 guard isCueDirectActive(for: bot), let sessionId = bot.activeSessionId else { return nil }
                 return (bot.id, sessionId)
             }),
+            antigravityCredentials: antigravityRelayCredentials,
+            antigravityAgent: antigravityRelayAgent.isEmpty ? nil : antigravityRelayAgent,
+            antigravityRoomModels: Dictionary(uniqueKeysWithValues:
+                (snapshot.collaborationRooms.first(where: { $0.id == roomId })?.members ?? [])
+                    .filter { $0.platform == .antigravity }
+                    .map { ($0.botId, antigravityRoomModel(roomId: roomId, botId: $0.botId)) }),
             dotCredentials: dotDirectCredentials,
             // Group use always runs on a native Dot thread, so it never creates an extra Dot
             // profile in the account or writes into the single-chat Dot room.
@@ -525,7 +531,7 @@ extension BotLoftStore {
             return
         }
 
-        let context = buildLocalRoomDirectContext()
+        let context = buildLocalRoomDirectContext(roomId: roomId)
         let webMembersEnabled = webRoomMembersEnabled
         let task = Task { [weak self] in
             guard let self else { return }
