@@ -380,3 +380,21 @@
 "Replace local workspace" = "覆盖本机工作区";
 "Backup ready. Share it or save it to Files." = "备份已就绪，请分享或保存到“文件”。";
 "Workspace restored. Reopen a chat to refresh its server session." = "工作区已恢复，请重新打开对话以刷新服务端会话。";
+
+/* Decision Inbox */
+"Decision Inbox" = "决策收件箱";
+"All caught up" = "已全部处理";
+"No replies or sign-ins need attention." = "暂无需要处理的回复或登录。";
+"Open" = "打开";
+"Check original" = "核对原回合";
+"Checking…" = "正在核对…";
+"Retry" = "重试";
+"Ignore" = "忽略";
+"Retry this request?" = "重试此请求？";
+"Retry; this may send twice" = "重试（可能重复发送）";
+"Only retry after checking the original chat. Unconfirmed turns cannot be resent here." = "请先查看原对话；未确认的回合不能在此重发。";
+"Previous reply is unconfirmed. Check the original turn; do not resend." = "上一条回复未确认，请核对原回合，不要重发。";
+"Reply interrupted; check the chat before sending again." = "回复中断，请查看对话后再发送。";
+"Message failed." = "消息发送失败。";
+"Reply interrupted." = "回复中断。";
+"Sign-in expired. Sign in again to continue." = "登录已过期，请重新登录。";

@@ -52,6 +52,7 @@ struct RootTabView: View {
 
     @State private var didAutoOpenInitialChat = false
     @AppStorage("botloft.lastOpenedBotId") private var lastOpenedBotId: String = ""
+    @AppStorage("botloft.inbox.ignored.v1") private var ignoredInboxData = Data()
     private let theme = ThemeStore.shared
 
     init(store: BotLoftStore) {
@@ -59,6 +60,19 @@ struct RootTabView: View {
     }
 
     private var hasBots: Bool { !store.snapshot.bots.isEmpty }
+    private var ignoredInboxIDs: Set<String> {
+        (try? JSONDecoder().decode(Set<String>.self, from: ignoredInboxData)) ?? []
+    }
+    private var activeInboxItems: [DecisionInboxItem] {
+        store.decisionInboxItems.filter { !ignoredInboxIDs.contains($0.id) }
+    }
+
+    private func ignoreInboxItem(_ id: String) {
+        var ignored = ignoredInboxIDs
+        ignored.insert(id)
+        ignoredInboxData = (try? JSONEncoder().encode(ignored)) ?? Data()
+    }
+
 
     var body: some View {
         Group {
@@ -105,6 +119,11 @@ struct RootTabView: View {
                 activeChatBotId = first
             }
         }
+        .onChange(of: store.decisionInboxItems.map(\.id)) { _, current in
+            guard store.isWorkspaceLoaded else { return }
+            let kept = ignoredInboxIDs.intersection(current)
+            if kept != ignoredInboxIDs { ignoredInboxData = (try? JSONEncoder().encode(kept)) ?? Data() }
+        }
         .sheet(item: $activeSheet, onDismiss: presentQueuedSheet) { sheet in
             switch sheet {
             case .addPicker:
@@ -126,6 +145,9 @@ struct RootTabView: View {
                         present(.directLogin(platform))
                     }
                 }
+            case .inbox:
+                DecisionInboxView(store: store, ignoredIds: ignoredInboxIDs,
+                                  onIgnore: ignoreInboxItem, onOpen: openInboxItem)
             case .settings:
                 SettingsSheetHost(store: store)
                     .presentationDragIndicator(.visible)
@@ -311,6 +333,17 @@ struct RootTabView: View {
                     .font(ArkFont.bold(20))
                     .tracking(-0.4)
                 Spacer(minLength: 6)
+                Button { present(.inbox) } label: {
+                    Image(systemName: "tray.full")
+                        .font(.system(size: 16))
+                        .frame(width: 32, height: 32)
+                        .overlay(alignment: .topTrailing) {
+                            if !activeInboxItems.isEmpty {
+                                Circle().fill(ArkTheme.amber).frame(width: 8, height: 8)
+                            }
+                        }
+                }
+                .accessibilityLabel(String(localized: "Decision Inbox"))
                 ConnectionStatusChip(store: store, onOpenSettings: { present(.settings) })
             }
 
@@ -481,6 +514,19 @@ struct RootTabView: View {
         drawerOpen = false
     }
 
+    private func openInboxItem(_ item: DecisionInboxItem) {
+        switch item.kind {
+        case .login(let platform):
+            present(.directLogin(platform))
+        case .chat(let botId, _, _), .unconfirmed(let botId):
+            activeSheet = nil
+            openChat(botId)
+        case .room(let roomId, _, _):
+            activeSheet = nil
+            openRoom(roomId)
+        }
+    }
+
     private func openRoom(_ roomId: String) {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         activeRoomId = roomId
@@ -517,6 +563,7 @@ struct RootTabView: View {
 private enum RootSheet: Identifiable, Equatable {
     case addPicker
     case settings
+    case inbox
     case connectionChoice(PlatformId)
     case addWebBot(PlatformId)
     case directLogin(PlatformId)
@@ -525,6 +572,7 @@ private enum RootSheet: Identifiable, Equatable {
         switch self {
         case .addPicker: return "add"
         case .settings: return "settings"
+        case .inbox: return "inbox"
         case .connectionChoice(let platform): return "connection-\(platform.rawValue)"
         case .addWebBot(let platform): return "web-\(platform.rawValue)"
         case .directLogin(let platform): return "direct-\(platform.rawValue)"

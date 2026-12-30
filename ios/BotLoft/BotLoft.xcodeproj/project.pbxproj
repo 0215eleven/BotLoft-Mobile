@@ -77,6 +77,9 @@
 		BB2026123000000000000004 /* BotLoftStore+Rooms.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000004 /* BotLoftStore+Rooms.swift */; };
 		BB2026123000000000000005 /* BotLoftStore+RoomRounds.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000005 /* BotLoftStore+RoomRounds.swift */; };
 		BB2026123000000000000006 /* BotLoftStore+Persistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA2026123000000000000006 /* BotLoftStore+Persistence.swift */; };
+		D1C1B0A00000000000000002 /* DecisionInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C1B0A00000000000000001 /* DecisionInbox.swift */; };
+		D1C1B0A00000000000000004 /* DecisionInboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C1B0A00000000000000003 /* DecisionInboxView.swift */; };
+		D1C1B0A00000000000000006 /* DecisionInboxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C1B0A00000000000000005 /* DecisionInboxTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -165,12 +168,16 @@
 		AA2026123000000000000004 /* BotLoftStore+Rooms.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Rooms.swift"; sourceTree = "<group>"; };
 		AA2026123000000000000005 /* BotLoftStore+RoomRounds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+RoomRounds.swift"; sourceTree = "<group>"; };
 		AA2026123000000000000006 /* BotLoftStore+Persistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Persistence.swift"; sourceTree = "<group>"; };
+		D1C1B0A00000000000000001 /* DecisionInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionInbox.swift; sourceTree = "<group>"; };
+		D1C1B0A00000000000000003 /* DecisionInboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionInboxView.swift; sourceTree = "<group>"; };
+		D1C1B0A00000000000000005 /* DecisionInboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionInboxTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
 		13C4FED726635269138A1CEA /* Services */ = {
 			isa = PBXGroup;
 			children = (
+				D1C1B0A00000000000000001 /* DecisionInbox.swift */,
 				EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */,
 				EE11AA22BB33CC44DD550000 /* CueDirectProtocol.swift */,
 				6C4071142A7324A7DE5D74F1 /* BotLoftStore.swift */,
@@ -229,6 +236,7 @@
 		90A88A213BB9629CCE480687 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				D1C1B0A00000000000000003 /* DecisionInboxView.swift */,
 				EE11AA22BB33CC44DD550002 /* CueDirectLoginSheet.swift */,
 				8DB46D0A99C6C89AE86D5B70 /* AddStandaloneBotSheet.swift */,
 				F6F6463B8194B75E651BD4DE /* BotLoftApp.swift */,
@@ -288,6 +296,7 @@
 		F0EFD6EE05305ECC7F809BCC /* BotLoftTests */ = {
 			isa = PBXGroup;
 			children = (
+				D1C1B0A00000000000000005 /* DecisionInboxTests.swift */,
 				EE11AA22BB33CC44DD550003 /* CueDirectTests.swift */,
 				063FAFCB0FC48429332792E7 /* SyncProtocolTests.swift */,
 				C9D1E2F3A4B506172839500A /* HarkDirectTests.swift */,
@@ -405,6 +414,8 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D1C1B0A00000000000000004 /* DecisionInboxView.swift in Sources */,
+				D1C1B0A00000000000000002 /* DecisionInbox.swift in Sources */,
 				E537510C0AE7C91BA0C6B302 /* AddStandaloneBotSheet.swift in Sources */,
 				CFA622F17392323B37B617B9 /* BotLoftApp.swift in Sources */,
 				7DEFDEAA5AECC8E3BD6651E3 /* BotLoftStore.swift in Sources */,
@@ -463,6 +474,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D1C1B0A00000000000000006 /* DecisionInboxTests.swift in Sources */,
 				0DB9B3C5B66B7B8C7493110C /* SyncProtocolTests.swift in Sources */,
 				C9D1E2F3A4B5061728395009 /* HarkDirectTests.swift in Sources */,
 				D1E2F3A4B5C6071829306009 /* GeminiWebDirectTests.swift in Sources */,
