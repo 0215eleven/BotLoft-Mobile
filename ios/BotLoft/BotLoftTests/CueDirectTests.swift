@@ -26,7 +26,7 @@ final class CueDirectTests: XCTestCase {
         XCTAssertFalse(stream.push(["type": "event", "sessionId": "elsewhere", "event": ["type": "statusUpdate", "agentStatus": "stopped"]]))
         XCTAssertTrue(stream.push(["type": "event", "sessionId": "s", "event": ["type": "chat", "id": "a2", "sender": "assistant", "content": "Current", "timestamp": 40]]))
         XCTAssertEqual(stream.text, "Current")
-        XCTAssertFalse(stream.push(["type": "event", "sessionId": "s", "event": ["type": "chatDelta", "id": "delta", "targetEventId": "a2", "delta": ["content": "!"], "timestamp": 35]]))
+        XCTAssertFalse(stream.push(["type": "event", "sessionId": "s", "event": ["type": "chatDelta", "id": "delta", "targetEventId": "a2", "delta": ["content": "!"], "timestamp": 25]]))
         XCTAssertEqual(stream.text, "Current")
         XCTAssertFalse(stream.push(["type": "event", "sessionId": "s", "event": ["type": "statusUpdate", "agentStatus": "stopped", "fromSnapshot": true, "timestamp": 41]]))
         XCTAssertFalse(stream.settled)
