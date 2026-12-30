@@ -121,8 +121,11 @@ public final class BotLoftStore {
     public var cueDirectAuthExpired = false
     public var cueAgents: [CueAgent] = []
     public var cueCredits: String?
+    public var cueCreditsLoading = false
+    var cueCreditsRefreshGeneration: UInt64 = 0
      var cueDirectTasks: [String: Task<Void, Never>] = [:]
      var cueDirectGeneration: [String: UInt64] = [:]
+     var cueReconcileTasks: [String: Task<Void, Never>] = [:]
      struct CuePending: Codable {
         let checkpoint: CueTurnCheckpoint
         let userMessageId: String
@@ -130,6 +133,8 @@ public final class BotLoftStore {
     }
      var cuePendingByBotId: [String: CuePending] = [:]
      static let cuePendingKey = "botloft.cue.pending.v1"
+     static let cueLocalClearKey = "botloft.cue.localClear.v1"
+     var cueLocalClearBySession: [String: Double] = [:]
 
      func persistCuePending() {
         if let data = try? JSONEncoder().encode(cuePendingByBotId) {
@@ -229,6 +234,7 @@ public final class BotLoftStore {
         self.cueDirectCredentials = KeychainStore.loadCueDirectCredentials()
         self.cuePendingByBotId = (UserDefaults.standard.data(forKey: Self.cuePendingKey)
             .flatMap { try? JSONDecoder().decode([String: CuePending].self, from: $0) }) ?? [:]
+        self.cueLocalClearBySession = UserDefaults.standard.dictionary(forKey: Self.cueLocalClearKey) as? [String: Double] ?? [:]
         self.dotDirectCredentials = KeychainStore.loadDotDirectCredentials()
         self.preferDirectDot = UserDefaults.standard.bool(forKey: DotDirectAuth.preferDirectDefaultsKey)
         self.selectedDotModelId = UserDefaults.standard.string(forKey: DotDirectAuth.selectedModelIdDefaultsKey) ?? ""
@@ -940,14 +946,7 @@ public final class BotLoftStore {
             return
         }
         if isCueDirectActive(for: bot) {
-            guard cuePendingByBotId[bot.id] == nil else {
-                cueDirectStatusError = "Cue's previous turn is unconfirmed; refresh before clearing this chat."
-                return
-            }
-            cueDirectGeneration[bot.id, default: 0] &+= 1
-            cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
-            snapshot.messages[bot.id] = []
-            scheduleCacheSave()
+            clearLocalCueHistory(for: bot)
             return
         }
         if isMuseDirectActive(for: bot) {

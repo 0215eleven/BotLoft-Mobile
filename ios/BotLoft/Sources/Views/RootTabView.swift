@@ -23,6 +23,19 @@ enum BotLoftTab: Hashable, CaseIterable {
     }
 }
 
+enum PlatformPickDestination: Equatable {
+    case unavailable
+    case cueDirect
+    case connectionChoice
+    case web
+
+    static func destination(for platform: PlatformId) -> Self {
+        if platform == .orca || platform == .hermes { return .unavailable }
+        if platform == .cue { return .cueDirect }
+        return platform.supportsNativeMobileDirect ? .connectionChoice : .web
+    }
+}
+
 /// Phone layout (modeled on Link Harness iOS): a side drawer with the agent / room list under a
 /// full-screen chat card. The app opens on the chat card (last-used agent, else pinned, else
 /// first). Swipe right from the card's left edge or tap the ☰ button to reveal the list; swipe
@@ -440,19 +453,17 @@ struct RootTabView: View {
     // MARK: - Navigation
 
     private func handlePickPlatform(_ platform: PlatformId) {
-        if platform == .orca || platform == .hermes { return }
-        if platform == .cue {
+        switch PlatformPickDestination.destination(for: platform) {
+        case .unavailable:
+            return
+        case .cueDirect:
             if let bot = store.ensureLocalNativeBot(for: .cue) { openChat(bot.id) }
             else { present(.directLogin(.cue)) }
-            return
-        }
-        // Direct and web are separate connections, so platforms that have both ask which one
-        // to use. The rest only have a web session and open it straight away.
-        if platform.supportsNativeMobileDirect {
+        case .connectionChoice:
             present(.connectionChoice(platform))
-            return
+        case .web:
+            openWebSession(for: platform)
         }
-        openWebSession(for: platform)
     }
 
     /// Opens the platform's web session, creating it on first use. When one already exists,

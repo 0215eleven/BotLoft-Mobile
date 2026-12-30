@@ -113,13 +113,15 @@ public actor CueDirectClient {
             var sent = false
             var partial = ""
             let userId = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(22).description
-            let checkpoint = CueTurnCheckpoint(sessionId: sessionId, userMessageId: userId)
+            let checkpoint = CueTurnCheckpoint(sessionId: sessionId, userMessageId: userId,
+                                               sentAtMs: Date().timeIntervalSince1970 * 1_000)
             var stream = CueStreamAccumulator(sessionId: sessionId, userId: userId)
             do {
                 while true {
                     try Task.checkCancellation()
                     let message = try await socket.receive()
                     guard case .string(let frame) = message else { continue }
+                    await CueEventLog.shared.record(frame: frame)
                     if frame == "2" { try await socket.send(.string("3")); continue }
                     if !opened {
                         guard frame.hasPrefix("0") else { continue }
@@ -151,8 +153,15 @@ public actor CueDirectClient {
                 if !sent { throw error }
             }
             guard sent else { throw CueDirectError.invalidResponse }
-            if let confirmed = try? await reconcile(credentials: credentials, checkpoint: checkpoint), !confirmed.isEmpty {
+            if stream.acknowledged && stream.settled && !stream.failed && !stream.text.isEmpty {
+                return CueTurnResult(text: stream.text, sessionId: sessionId, userMessageId: userId, confirmed: true)
+            }
+            if let remote = try? await history(credentials: credentials, sessionId: sessionId),
+               let confirmed = CueDirectProtocol.reply(after: checkpoint, in: remote, outboundText: text) {
                 return CueTurnResult(text: confirmed, sessionId: sessionId, userMessageId: userId, confirmed: true)
+            }
+            if stream.acknowledged && !stream.failed && !stream.text.isEmpty {
+                return CueTurnResult(text: stream.text, sessionId: sessionId, userMessageId: userId, confirmed: false)
             }
             throw CueDirectError.interrupted(checkpoint, partial)
         } onCancel: {

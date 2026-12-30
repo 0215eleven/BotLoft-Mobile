@@ -7,6 +7,8 @@ struct SyncSettingsView: View {
     @State private var showHarkDirectLogin = false
     @State private var showGeminiWebDirectLogin = false
     @State private var showDotDirectLogin = false
+    @State private var showCueDirectLogin = false
+    @State private var cueDiagnosticsCopied = false
     @State private var showMuseDirectLogin = false
     @State private var headerBottomY: CGFloat = 0
     private let theme = ThemeStore.shared
@@ -27,6 +29,7 @@ struct SyncSettingsView: View {
                     .padding(.top, 2)
                 geminiWebDirectCard
                 dotDirectCard
+                cueDirectCard
                 museDirectCard
                 harkDirectCard
                 roomsExperimentCard
@@ -76,6 +79,11 @@ struct SyncSettingsView: View {
         .sheet(isPresented: $showDotDirectLogin) {
             DotDirectLoginSheet(store: store) {
                 showDotDirectLogin = false
+            }
+        }
+        .sheet(isPresented: $showCueDirectLogin) {
+            CueDirectLoginSheet(store: store) {
+                showCueDirectLogin = false
             }
         }
         .sheet(isPresented: $showMuseDirectLogin) {
@@ -572,6 +580,148 @@ struct SyncSettingsView: View {
                 }
             }
         }
+    }
+
+    private var cueDirectCard: some View {
+        let signedIn = store.isCueDirectSignedIn
+        let expired = store.cueDirectAuthExpired
+        let accountLabel: String = {
+            guard let credentials = store.cueDirectCredentials else { return "cue.im" }
+            let name = credentials.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return "\(name.isEmpty ? credentials.userId : name) · cue.im"
+        }()
+
+        return VStack(alignment: .leading, spacing: 7) {
+            sectionLabel(String(localized: "Cue.Direct.SettingsSection", defaultValue: "Cue Direct (On-Device)"))
+
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    PlatformIconView(platform: .cue, size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(String(localized: "Cue.Direct.CardTitle", defaultValue: "Cue Direct Chat"))
+                                .font(ArkFont.semibold(14))
+                                .foregroundStyle(.primary)
+                            if signedIn {
+                                Text(String(localized: "Hark.Direct.Badge", defaultValue: "Direct"))
+                                    .font(ArkFont.mono(9.5))
+                                    .foregroundStyle(ArkTheme.emerald)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(ArkTheme.emerald.opacity(0.14), in: Capsule())
+                            } else if expired {
+                                Text(String(localized: "Hark.Direct.ExpiredTag", defaultValue: "Expired"))
+                                    .font(ArkFont.mono(9.5))
+                                    .foregroundStyle(ArkTheme.amber)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(ArkTheme.amber.opacity(0.14), in: Capsule())
+                            }
+                        }
+                        Text(signedIn ? accountLabel : (expired
+                            ? String(localized: "Cue.Direct.SessionExpired", defaultValue: "Cue sign-in expired. Please sign in again.")
+                            : String(localized: "Cue.Direct.NotSignedIn", defaultValue: "Sign in to Cue to chat directly from this iPhone.")))
+                            .font(ArkFont.regular(11.5))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                }
+
+                if signedIn {
+                    cueCreditsBlock
+                }
+                if let error = store.cueDirectStatusError, !error.isEmpty {
+                    Text(error)
+                        .font(ArkFont.regular(11))
+                        .foregroundStyle(ArkTheme.amber)
+                }
+
+                Button {
+                    Task {
+                        let diagnostics = await CueEventLog.shared.export()
+                        UIPasteboard.general.string = diagnostics
+                        cueDiagnosticsCopied = true
+                    }
+                } label: {
+                    Label(cueDiagnosticsCopied
+                          ? String(localized: "Cue.Diagnostics.Copied", defaultValue: "Cue event log copied")
+                          : String(localized: "Cue.Diagnostics.Copy", defaultValue: "Copy Cue event log"),
+                          systemImage: "doc.on.doc")
+                        .font(ArkFont.medium(11))
+                }
+                .buttonStyle(.plain)
+
+                HStack(spacing: 8) {
+                    Button {
+                        showCueDirectLogin = true
+                    } label: {
+                        Text(signedIn
+                            ? String(localized: "Hark.Direct.Reconnect", defaultValue: "Re-sign In")
+                            : String(localized: "Cue.Direct.SignIn", defaultValue: "Sign In"))
+                            .font(ArkFont.semibold(12.5))
+                            .foregroundStyle(signedIn ? .primary : ArkTheme.onInk)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background(signedIn ? AnyShapeStyle(ArkTheme.subtleFill) : AnyShapeStyle(ArkTheme.ink), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    if store.cueDirectCredentials != nil {
+                        Button {
+                            store.signOutCueDirect()
+                        } label: {
+                            Text(String(localized: "Hark.Direct.SignOut", defaultValue: "Sign Out"))
+                                .font(ArkFont.semibold(12.5))
+                                .foregroundStyle(ArkTheme.rose)
+                                .padding(.horizontal, 14)
+                                .frame(height: 36)
+                                .background(ArkTheme.rose.opacity(0.12), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            .padding(14)
+            .liquidGlassCard(cornerRadius: 20)
+            .task(id: signedIn) {
+                if signedIn { await store.refreshCueCredits() }
+            }
+        }
+    }
+
+    private var cueCreditsBlock: some View {
+        HStack(spacing: 6) {
+            Text(String(localized: "Cue.Direct.Credits", defaultValue: "Credits"))
+                .font(ArkFont.semibold(11.5))
+                .foregroundStyle(.secondary)
+            if let credits = store.cueCredits, !credits.isEmpty {
+                Text(credits.replacingOccurrences(of: "Cue credits: ", with: ""))
+                    .font(ArkFont.mono(10.5))
+                    .lineLimit(2)
+            } else if !store.cueCreditsLoading {
+                Text(String(localized: "Cue.Direct.CreditsUnavailable", defaultValue: "Unavailable"))
+                    .font(ArkFont.regular(11))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            Button {
+                Task { await store.refreshCueCredits() }
+            } label: {
+                if store.cueCreditsLoading {
+                    ProgressView().controlSize(.mini)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .buttonStyle(.plain)
+            .disabled(store.cueCreditsLoading)
+            .accessibilityLabel(String(localized: "Cue.Direct.RefreshCredits", defaultValue: "Refresh Cue credits"))
+        }
+        .padding(10)
+        .background(ArkTheme.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private var dotQuotaBlock: some View {
