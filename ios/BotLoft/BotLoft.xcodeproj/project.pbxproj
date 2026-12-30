@@ -80,6 +80,10 @@
 		D1C1B0A00000000000000002 /* DecisionInbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C1B0A00000000000000001 /* DecisionInbox.swift */; };
 		D1C1B0A00000000000000004 /* DecisionInboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C1B0A00000000000000003 /* DecisionInboxView.swift */; };
 		D1C1B0A00000000000000006 /* DecisionInboxTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1C1B0A00000000000000005 /* DecisionInboxTests.swift */; };
+		AD2026123000000000000001 /* AntigravityRelayClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2026123000000000000001 /* AntigravityRelayClient.swift */; };
+		AD2026123000000000000002 /* BotLoftStore+Antigravity.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2026123000000000000002 /* BotLoftStore+Antigravity.swift */; };
+		AD2026123000000000000003 /* AntigravityRelaySetupSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2026123000000000000003 /* AntigravityRelaySetupSheet.swift */; };
+		AD2026123000000000000004 /* AntigravityRelayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC2026123000000000000004 /* AntigravityRelayTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -171,6 +175,10 @@
 		D1C1B0A00000000000000001 /* DecisionInbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionInbox.swift; sourceTree = "<group>"; };
 		D1C1B0A00000000000000003 /* DecisionInboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionInboxView.swift; sourceTree = "<group>"; };
 		D1C1B0A00000000000000005 /* DecisionInboxTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DecisionInboxTests.swift; sourceTree = "<group>"; };
+		AC2026123000000000000001 /* AntigravityRelayClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityRelayClient.swift; sourceTree = "<group>"; };
+		AC2026123000000000000002 /* BotLoftStore+Antigravity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "BotLoftStore+Antigravity.swift"; sourceTree = "<group>"; };
+		AC2026123000000000000003 /* AntigravityRelaySetupSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityRelaySetupSheet.swift; sourceTree = "<group>"; };
+		AC2026123000000000000004 /* AntigravityRelayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AntigravityRelayTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -179,6 +187,8 @@
 			children = (
 				D1C1B0A00000000000000001 /* DecisionInbox.swift */,
 				EE11AA22BB33CC44DD550001 /* CueDirectClient.swift */,
+				AC2026123000000000000002 /* BotLoftStore+Antigravity.swift */,
+				AC2026123000000000000001 /* AntigravityRelayClient.swift */,
 				EE11AA22BB33CC44DD550000 /* CueDirectProtocol.swift */,
 				6C4071142A7324A7DE5D74F1 /* BotLoftStore.swift */,
 				AA2026123000000000000006 /* BotLoftStore+Persistence.swift */,
@@ -238,6 +248,7 @@
 			children = (
 				D1C1B0A00000000000000003 /* DecisionInboxView.swift */,
 				EE11AA22BB33CC44DD550002 /* CueDirectLoginSheet.swift */,
+				AC2026123000000000000003 /* AntigravityRelaySetupSheet.swift */,
 				8DB46D0A99C6C89AE86D5B70 /* AddStandaloneBotSheet.swift */,
 				F6F6463B8194B75E651BD4DE /* BotLoftApp.swift */,
 				6C926A7C489C17FB34A432FA /* BotListView.swift */,
@@ -298,6 +309,7 @@
 			children = (
 				D1C1B0A00000000000000005 /* DecisionInboxTests.swift */,
 				EE11AA22BB33CC44DD550003 /* CueDirectTests.swift */,
+				AC2026123000000000000004 /* AntigravityRelayTests.swift */,
 				063FAFCB0FC48429332792E7 /* SyncProtocolTests.swift */,
 				C9D1E2F3A4B506172839500A /* HarkDirectTests.swift */,
 				D1E2F3A4B5C607182930600A /* GeminiWebDirectTests.swift */,
@@ -454,6 +466,9 @@
 				E1F2A3B4C5D6071829307001 /* DotDirectAuth.swift in Sources */,
 						EE11AA22BB33CC44DD551000 /* CueDirectProtocol.swift in Sources */,
 				EE11AA22BB33CC44DD551001 /* CueDirectClient.swift in Sources */,
+				AD2026123000000000000003 /* AntigravityRelaySetupSheet.swift in Sources */,
+				AD2026123000000000000002 /* BotLoftStore+Antigravity.swift in Sources */,
+				AD2026123000000000000001 /* AntigravityRelayClient.swift in Sources */,
 				EE11AA22BB33CC44DD551002 /* CueDirectLoginSheet.swift in Sources */,
 		E1F2A3B4C5D6071829307003 /* DotDirectProtocol.swift in Sources */,
 				E1F2A3B4C5D6071829307005 /* DotDirectClient.swift in Sources */,
@@ -479,6 +494,7 @@
 				C9D1E2F3A4B5061728395009 /* HarkDirectTests.swift in Sources */,
 				D1E2F3A4B5C6071829306009 /* GeminiWebDirectTests.swift in Sources */,
 						EE11AA22BB33CC44DD551003 /* CueDirectTests.swift in Sources */,
+				AD2026123000000000000004 /* AntigravityRelayTests.swift in Sources */,
 		E1F2A3B4C5D6071829307009 /* DotDirectTests.swift in Sources */,
 				F1A2B3C4D5E607182930800B /* MuseDirectTests.swift in Sources */,
 				A2B3C4D5E6F7081920319003 /* LocalRoomOrchestratorTests.swift in Sources */,

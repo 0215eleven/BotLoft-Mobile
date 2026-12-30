@@ -443,6 +443,8 @@ extension BotLoftStore {
                 guard isCueDirectActive(for: bot), let sessionId = bot.activeSessionId else { return nil }
                 return (bot.id, sessionId)
             }),
+            antigravityCredentials: antigravityRelayCredentials,
+            antigravityAgent: antigravityRelayAgent.isEmpty ? nil : antigravityRelayAgent,
             dotCredentials: dotDirectCredentials,
             // Group use always runs on a native Dot thread, so it never creates an extra Dot
             // profile in the account or writes into the single-chat Dot room.

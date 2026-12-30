@@ -142,6 +142,25 @@ public final class BotLoftStore {
         }
     }
 
+    // MARK: - Antigravity relay state
+    public var antigravityRelayCredentials: AntigravityRelayCredentials?
+    public var antigravityRelayStatusError: String?
+    public var antigravityRelayAuthExpired = false
+    public var antigravityRelayAgent: String = UserDefaults.standard.string(forKey: "botloft.agrelay.agent.v1") ?? "" {
+        didSet { UserDefaults.standard.set(antigravityRelayAgent, forKey: "botloft.agrelay.agent.v1") }
+    }
+    struct AntigravityPending: Codable {
+        let turnId: String
+        let conversationId: String
+        let userMessageId: String
+        let replyMessageId: String
+    }
+    static let antigravityPendingKey = "botloft.agrelay.pending.v1"
+    var antigravityPendingByBotId: [String: AntigravityPending] = [:]
+    var antigravityRelayTasks: [String: Task<Void, Never>] = [:]
+    var antigravityRelayGeneration: [String: UInt64] = [:]
+    var antigravityReconcileTasks: [String: Task<Void, Never>] = [:]
+
     // MARK: - Direct Meta Muse State (Mobile Direct Mode)
     public var museDirectCredentials: MuseDirectCredentials?
     public var preferDirectMuse: Bool {
@@ -233,6 +252,9 @@ public final class BotLoftStore {
         self.preferDirectGeminiWeb = UserDefaults.standard.bool(forKey: GeminiWebDirectAuth.preferDirectDefaultsKey)
         self.selectedGeminiWebModelId = UserDefaults.standard.string(forKey: GeminiWebDirectAuth.selectedModelIdDefaultsKey) ?? ""
         self.cueDirectCredentials = KeychainStore.loadCueDirectCredentials()
+        self.antigravityRelayCredentials = KeychainStore.loadAntigravityRelayCredentials()
+        self.antigravityPendingByBotId = (UserDefaults.standard.data(forKey: Self.antigravityPendingKey)
+            .flatMap { try? JSONDecoder().decode([String: AntigravityPending].self, from: $0) }) ?? [:]
         self.cuePendingByBotId = (UserDefaults.standard.data(forKey: Self.cuePendingKey)
             .flatMap { try? JSONDecoder().decode([String: CuePending].self, from: $0) }) ?? [:]
         self.cueLocalClearBySession = UserDefaults.standard.dictionary(forKey: Self.cueLocalClearKey) as? [String: Double] ?? [:]
@@ -392,6 +414,7 @@ public final class BotLoftStore {
         case .geminiWeb: return isGeminiWebDirectSignedIn
         case .dot: return isDotDirectSignedIn
         case .cue: return isCueDirectSignedIn
+        case .antigravity: return isAntigravityRelaySignedIn
         case .metaMuse: return isMuseDirectSignedIn
         default: return false
         }
@@ -406,6 +429,7 @@ public final class BotLoftStore {
         if isGeminiWebDirectSignedIn { count += 1 }
         if isDotDirectSignedIn { count += 1 }
         if isCueDirectSignedIn { count += 1 }
+        if isAntigravityRelaySignedIn { count += 1 }
         if isMuseDirectSignedIn { count += 1 }
         if isHarkDirectSignedIn { count += 1 }
         return count
@@ -445,6 +469,8 @@ public final class BotLoftStore {
             if let creds = dotDirectCredentials { ensureNativeDotBotIfNeeded(credentials: creds) }
         case .cue:
             ensureNativeCueBots()
+        case .antigravity:
+            ensureNativeAntigravityBot()
         case .metaMuse:
             if let creds = museDirectCredentials { ensureNativeMuseBotIfNeeded(credentials: creds) }
         case .hark:
@@ -467,6 +493,7 @@ public final class BotLoftStore {
             return isDotDirectSignedIn ? .online : .offline
         }
         if isCueDirectActive(for: bot) { return isCueDirectSignedIn ? .online : .offline }
+        if isAntigravityRelayActive(for: bot) { return isAntigravityRelaySignedIn ? .online : .offline }
         if isMuseDirectActive(for: bot) {
             return isMuseDirectSignedIn ? .online : .offline
         }
@@ -474,7 +501,7 @@ public final class BotLoftStore {
     }
 
     public var hasStandaloneBots: Bool {
-        snapshot.bots.contains(where: \.isStandaloneWeb) || isHarkDirectSignedIn || isGeminiWebDirectSignedIn || isDotDirectSignedIn || isCueDirectSignedIn || isMuseDirectSignedIn
+        snapshot.bots.contains(where: \.isStandaloneWeb) || isHarkDirectSignedIn || isGeminiWebDirectSignedIn || isDotDirectSignedIn || isCueDirectSignedIn || isAntigravityRelaySignedIn || isMuseDirectSignedIn
     }
 
     public func canSend(to bot: SyncedBot) -> Bool {
@@ -483,6 +510,7 @@ public final class BotLoftStore {
         if isGeminiWebDirectActive(for: bot) { return isGeminiWebDirectSignedIn }
         if isDotDirectActive(for: bot) { return isDotDirectSignedIn }
         if isCueDirectActive(for: bot) { return isCueDirectSignedIn }
+        if isAntigravityRelayActive(for: bot) { return isAntigravityRelaySignedIn }
         if isMuseDirectActive(for: bot) { return isMuseDirectSignedIn }
         return false
     }
@@ -520,6 +548,9 @@ public final class BotLoftStore {
         }
         if isCueDirectActive(for: bot) {
             return isCueDirectSignedIn ? "Direct from this iPhone · Cue" : "Sign in to Cue to chat directly."
+        }
+        if isAntigravityRelayActive(for: bot) {
+            return isAntigravityRelaySignedIn ? "Direct from this iPhone · Antigravity relay" : "Configure your HTTPS Antigravity relay to chat."
         }
         if isMuseDirectActive(for: bot) {
             if isMuseDirectSignedIn {
@@ -559,6 +590,7 @@ public final class BotLoftStore {
         signOutGeminiWebDirect()
         signOutDotDirect()
         signOutCueDirect()
+        signOutAntigravityRelay()
         signOutMuseDirect()
         for (_, task) in localRoomTasks { task.cancel() }
         localRoomTasks.removeAll()
@@ -576,6 +608,7 @@ public final class BotLoftStore {
         typingByBotId = [:]
         hiddenBotIds.removeAll()
         UserDefaults.standard.removeObject(forKey: Self.hiddenBotIdsDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: Self.antigravityPendingKey)
         customBotNames = [:]
         BotNameOverrides.save([:])
         dotNativeThreadByBotId = [:]
@@ -858,6 +891,10 @@ public final class BotLoftStore {
             await sendDirectCueMessage(to: bot, text: trimmed, attachments: attachments, optimisticUserMsg: userMsg)
             return
         }
+        if isAntigravityRelayActive(for: bot) {
+            await sendDirectAntigravityMessage(to: bot, text: trimmed, attachments: attachments, optimisticUserMsg: userMsg)
+            return
+        }
         if isDotDirectActive(for: bot) {
             await sendDirectDotMessage(to: bot, text: trimmed, attachments: attachments, optimisticUserMsg: userMsg)
             return
@@ -908,7 +945,8 @@ public final class BotLoftStore {
     }
 
     public func stopGeneration(for bot: SyncedBot) {
-        if isCueDirectActive(for: bot) || isDotDirectActive(for: bot) || isGeminiWebDirectActive(for: bot) {
+        if isCueDirectActive(for: bot) || isDotDirectActive(for: bot) || isGeminiWebDirectActive(for: bot)
+            || isAntigravityRelayActive(for: bot) {
             flushPendingChatPartial(botId: bot.id)
         }
         bumpHarkDirectGeneration(for: bot.id)
@@ -928,6 +966,7 @@ public final class BotLoftStore {
         }
         cueDirectGeneration[bot.id, default: 0] &+= 1
         cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
+        if isAntigravityRelayActive(for: bot) { stopAntigravityGeneration(for: bot) }
         bumpMuseDirectGeneration(for: bot.id)
         if let museTask = museDirectTasks.removeValue(forKey: bot.id) {
             museTask.cancel()
@@ -951,6 +990,10 @@ public final class BotLoftStore {
         }
         if isCueDirectActive(for: bot) {
             clearLocalCueHistory(for: bot)
+            return
+        }
+        if isAntigravityRelayActive(for: bot) {
+            _ = createNewAntigravityConversation(for: bot)
             return
         }
         if isMuseDirectActive(for: bot) {

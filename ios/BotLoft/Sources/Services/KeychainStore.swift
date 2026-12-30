@@ -16,6 +16,7 @@ public enum KeychainStore {
     private static let legacyGeminiOAuthCredentialsKey = "direct_gemini_oauth_credentials_v1"
     private static let dotDirectCredentialsKey = "direct_dot_credentials_v1"
     private static let cueDirectCredentialsKey = "direct_cue_credentials_v1"
+    private static let antigravityRelayCredentialsKey = "antigravity_relay_credentials_v1"
     private static let museDirectCredentialsKey = "direct_muse_credentials_v1"
 
     private static func simulatorFallbackUrl(forKey account: String) -> URL {
@@ -162,6 +163,19 @@ public enum KeychainStore {
 
     public static func clearCueDirectCredentials() {
         delete(forKey: cueDirectCredentialsKey)
+    }
+
+    @discardableResult
+    public static func saveAntigravityRelayCredentials(_ credentials: AntigravityRelayCredentials) -> Bool {
+        save(credentials, forKey: antigravityRelayCredentialsKey)
+    }
+
+    public static func loadAntigravityRelayCredentials() -> AntigravityRelayCredentials? {
+        load(AntigravityRelayCredentials.self, forKey: antigravityRelayCredentialsKey)
+    }
+
+    public static func clearAntigravityRelayCredentials() {
+        delete(forKey: antigravityRelayCredentialsKey)
     }
 
     @discardableResult

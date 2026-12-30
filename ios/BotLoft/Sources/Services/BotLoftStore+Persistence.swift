@@ -111,6 +111,8 @@ extension BotLoftStore {
         }
         isWorkspaceLoaded = true
         if geminiWebKeepaliveHandlerReady { startGeminiWebKeepalive() }
+        if antigravityRelayCredentials != nil { ensureNativeAntigravityBot() }
+        for botId in antigravityPendingByBotId.keys { scheduleAntigravityReconciliation(botId: botId) }
         if cueDirectCredentials != nil {
             ensureNativeCueBots()
             Task { [weak self] in await self?.refreshCueAgents() }
@@ -148,7 +150,8 @@ extension BotLoftStore {
                     gemini: KeychainStore.loadGeminiWebDirectCredentials(),
                     dot: KeychainStore.loadDotDirectCredentials(),
                     cue: KeychainStore.loadCueDirectCredentials(),
-                    muse: KeychainStore.loadMuseDirectCredentials())
+                    muse: KeychainStore.loadMuseDirectCredentials(),
+                    antigravity: KeychainStore.loadAntigravityRelayCredentials())
             : nil
         let payload = try await diskStore.backupPayload(snapshot: current, credentials: credentials)
         return try await Task.detached(priority: .userInitiated) {
@@ -192,6 +195,12 @@ extension BotLoftStore {
             }
             if let value = creds.cue {
                 if KeychainStore.saveCueDirectCredentials(value) { cueDirectCredentials = value } else { failed = true }
+            }
+            if let value = creds.antigravity {
+                if KeychainStore.saveAntigravityRelayCredentials(value) {
+                    antigravityRelayCredentials = value
+                    ensureNativeAntigravityBot()
+                } else { failed = true }
             }
             if let value = creds.muse {
                 if KeychainStore.saveMuseDirectCredentials(value) { museDirectCredentials = value } else { failed = true }

@@ -362,6 +362,7 @@ struct EncryptedWorkspaceBackup {
         var dot: DotDirectCredentials?
         var cue: CueDirectCredentials?
         var muse: MuseDirectCredentials?
+        var antigravity: AntigravityRelayCredentials? = nil
     }
 
     struct Payload: Codable, Sendable {

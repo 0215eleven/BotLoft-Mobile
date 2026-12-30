@@ -8,6 +8,7 @@ struct SyncSettingsView: View {
     @State private var showGeminiWebDirectLogin = false
     @State private var showDotDirectLogin = false
     @State private var showCueDirectLogin = false
+    @State private var showAntigravityRelaySetup = false
     @State private var cueDiagnosticsCopied = false
     @State private var showMuseDirectLogin = false
     @State private var headerBottomY: CGFloat = 0
@@ -30,6 +31,7 @@ struct SyncSettingsView: View {
                 geminiWebDirectCard
                 dotDirectCard
                 cueDirectCard
+                antigravityRelayCard
                 museDirectCard
                 harkDirectCard
                 roomsExperimentCard
@@ -85,6 +87,9 @@ struct SyncSettingsView: View {
             CueDirectLoginSheet(store: store) {
                 showCueDirectLogin = false
             }
+        }
+        .sheet(isPresented: $showAntigravityRelaySetup) {
+            AntigravityRelaySetupSheet(store: store) { showAntigravityRelaySetup = false }
         }
         .sheet(isPresented: $showMuseDirectLogin) {
             MuseDirectLoginSheet(store: store) {
@@ -722,6 +727,54 @@ struct SyncSettingsView: View {
         }
         .padding(10)
         .background(ArkTheme.subtleFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var antigravityRelayCard: some View {
+        let signedIn = store.isAntigravityRelaySignedIn
+        return VStack(alignment: .leading, spacing: 7) {
+            sectionLabel(String(localized: "Antigravity.Relay.Section", defaultValue: "Antigravity Relay (On-Device)"))
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    PlatformIconView(platform: .antigravity, size: 28)
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Antigravity Relay").font(ArkFont.semibold(14))
+                            if signedIn {
+                                Text("Direct").font(ArkFont.mono(9.5))
+                                    .foregroundStyle(ArkTheme.emerald)
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(ArkTheme.emerald.opacity(0.14), in: Capsule())
+                            }
+                        }
+                        Text(store.antigravityRelayCredentials?.baseURL ??
+                             String(localized: "Antigravity.Relay.ConfigureHint", defaultValue: "Enter your HTTPS relay URL and token."))
+                            .font(ArkFont.regular(11.5)).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                }
+                if let error = store.antigravityRelayStatusError, !error.isEmpty {
+                    Text(error).font(ArkFont.regular(11)).foregroundStyle(ArkTheme.amber)
+                }
+                HStack(spacing: 8) {
+                    Button(signedIn ? "Update Relay" : "Configure Relay") {
+                        showAntigravityRelaySetup = true
+                    }
+                    .font(ArkFont.semibold(12.5))
+                    .frame(maxWidth: .infinity).frame(height: 36)
+                    .background(ArkTheme.subtleFill, in: Capsule())
+                    if store.antigravityRelayCredentials != nil {
+                        Button("Sign Out") { store.signOutAntigravityRelay() }
+                            .font(ArkFont.semibold(12.5)).foregroundStyle(ArkTheme.rose)
+                            .padding(.horizontal, 14).frame(height: 36)
+                            .background(ArkTheme.rose.opacity(0.12), in: Capsule())
+                    }
+                }
+                Button("Add web fallback") { _ = store.ensureStandaloneWebBot(for: .antigravity) }
+                    .font(ArkFont.medium(11))
+            }
+            .padding(14)
+            .liquidGlassCard(cornerRadius: 20)
+        }
     }
 
     private var dotQuotaBlock: some View {
