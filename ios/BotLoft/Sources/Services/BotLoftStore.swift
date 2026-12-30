@@ -30,6 +30,9 @@ public final class BotLoftStore {
     public var harkDirectAuthExpired = false
     public var harkDirectStatusError: String?
     public var harkDirectHistoryLoadingBotId: String?
+    /// Bot whose Hark project switch / create is in flight (drives the header spinner).
+    public var harkProjectBusyBotId: String?
+    public var harkProjectError: String?
 
     // MARK: - Direct Gemini Web State (Mobile Direct Mode)
     public var geminiWebDirectCredentials: GeminiWebDirectCredentials?

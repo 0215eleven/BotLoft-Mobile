@@ -428,10 +428,6 @@ extension BotLoftStore {
 
     // MARK: - Hark projects (direct on-device API)
 
-    /// Bot whose Hark project switch / create is in flight (drives the header spinner).
-    public var harkProjectBusyBotId: String?
-    public var harkProjectError: String?
-
     public func canManageHarkProjects(for bot: SyncedBot) -> Bool {
         guard bot.platformId == .hark, !bot.isStandaloneWeb else { return false }
         if isHarkDirectActive(for: bot) {
