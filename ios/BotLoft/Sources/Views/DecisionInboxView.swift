@@ -48,6 +48,7 @@ struct DecisionInboxView: View {
             }
             .navigationTitle("Decision Inbox")
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
         .confirmationDialog("Retry this request?", isPresented: Binding(
             get: { pendingRetry != nil }, set: { if !$0 { pendingRetry = nil } }
         ), titleVisibility: .visible) {
