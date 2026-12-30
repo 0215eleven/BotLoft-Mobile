@@ -10,6 +10,7 @@ struct SyncSettingsView: View {
     @State private var showCueDirectLogin = false
     @State private var showAntigravityRelaySetup = false
     @State private var cueDiagnosticsCopied = false
+    @State private var geminiDiagnosticsCopied = false
     @State private var showMuseDirectLogin = false
     @State private var headerBottomY: CGFloat = 0
     private let theme = ThemeStore.shared
@@ -435,6 +436,19 @@ struct SyncSettingsView: View {
                     }
                     Spacer(minLength: 4)
                 }
+
+                Button {
+                    Task {
+                        let diagnostics = await GeminiWebFrameLog.shared.export()
+                        UIPasteboard.general.string = diagnostics
+                        geminiDiagnosticsCopied = true
+                    }
+                } label: {
+                    Label(geminiDiagnosticsCopied ? "Gemini frame log copied" : "Copy Gemini frame log",
+                          systemImage: "doc.on.doc")
+                        .font(ArkFont.medium(11))
+                }
+                .buttonStyle(.plain)
 
                 HStack(spacing: 8) {
                     Button {

@@ -115,6 +115,30 @@ final class LocalRoomOrchestratorTests: XCTestCase {
         XCTAssertTrue(prompt.contains("What are the top risks?"))
     }
 
+    func testGeminiPromptBoundKeepsLatestUnicodeQuestionAndBudget() {
+        let question = "@Gemini Web 请核查最新结果"
+        let prompt = String(repeating: "中", count: 15_000) + question
+        let bounded = LocalRoomOrchestrator.boundedGeminiPrompt(prompt)
+        XCTAssertLessThanOrEqual(bounded.count, 6_000)
+        XCTAssertTrue(bounded.hasSuffix(question))
+        XCTAssertEqual(LocalRoomOrchestrator.boundedGeminiPrompt(question), question)
+    }
+
+    func testGeminiRoomPromptBoundsHistoryWithoutChangingOtherMembers() {
+        let messages = (0..<14).map { i in
+            SyncedRoomMessage(id: "u\(i)", author: "User", text: String(repeating: "X", count: 1200), createdAt: Double(i))
+        }
+        let room = SyncedRoom(id: "room_ios_gemini", title: "群聊", mode: "manual",
+                              members: sampleMembers, messages: messages)
+        let gemini = LocalRoomOrchestrator.buildMemberPrompt(room: room, member: sampleMembers[0],
+            history: messages, triggerText: "@Gemini Web 你在吗", isFollowUpRelay: false)
+        let dot = LocalRoomOrchestrator.buildMemberPrompt(room: room, member: sampleMembers[1],
+            history: messages, triggerText: "@Gemini Web 你在吗", isFollowUpRelay: false)
+        XCTAssertLessThan(gemini.count, 5_000)
+        XCTAssertGreaterThan(dot.count, 14_000)
+        XCTAssertTrue(gemini.contains("@Gemini Web 你在吗"))
+    }
+
     func testMentionsEveryoneAndDefaultRoomTitle() {
         XCTAssertTrue(LocalRoomOrchestrator.mentionsEveryone(in: "@all what do you think?"))
         XCTAssertTrue(LocalRoomOrchestrator.mentionsEveryone(in: "Thoughts, ＠Everyone?"))
