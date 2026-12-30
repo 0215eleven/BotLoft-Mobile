@@ -229,7 +229,8 @@ final class DotDirectTests: XCTestCase {
             params: ["threadId": "thr_1", "turn": ["id": "t2", "status": "interrupted"]]
         )
         if case .update(let snap) = ended {
-            XCTAssertTrue(snap.done)
+            XCTAssertFalse(snap.done)
+            XCTAssertEqual(snap.state, .interrupted)
             XCTAssertEqual(snap.text, "")
         } else {
             XCTFail("Expected a finished turn without text")
@@ -242,6 +243,111 @@ final class DotDirectTests: XCTestCase {
         )
         XCTAssertEqual(DotDirectError.emptyReply("completed").errorDescription?.contains("completed"), false)
         XCTAssertNotNil(DotDirectError.emptyReply(nil).errorDescription)
+    }
+
+    func testInterruptedPartialTurnIsNotCompleted() {
+        let acc = DotNativeStreamAccumulator(threadId: "thr_1")
+        acc.pinTurn("mine")
+        _ = acc.push(method: "item/agentMessage/delta", params: ["threadId": "thr_1", "turnId": "mine", "delta": "partial"])
+        let terminal = acc.push(
+            method: "turn/completed",
+            params: ["threadId": "thr_1", "turn": ["id": "mine", "status": "interrupted"]]
+        )
+        guard case .update(let snapshot) = terminal else { return XCTFail("Expected terminal update") }
+        XCTAssertEqual(snapshot.state, .interrupted)
+        XCTAssertFalse(snapshot.done)
+        XCTAssertEqual(snapshot.text, "partial")
+    }
+
+    func testTurnReceiptGateNeverEmitsForeignTurnBeforeOrAfterReceipt() {
+        var gate = DotNativeTurnReceiptGate(threadId: "thread")
+        XCTAssertTrue(gate.receive(method: "turn/completed", params: ["threadId": "thread", "turn": ["id": "old", "status": "completed"]]).isEmpty)
+        XCTAssertTrue(gate.receive(method: "item/agentMessage/delta", params: ["threadId": "thread", "turnId": "mine", "delta": "first"]).isEmpty)
+        let replay = gate.accept(turnId: "mine")
+        XCTAssertEqual(replay.count, 1)
+        XCTAssertEqual(replay.first?.params["delta"] as? String, "first")
+        XCTAssertTrue(gate.receive(method: "turn/completed", params: ["threadId": "thread", "turn": ["id": "old", "status": "completed"]]).isEmpty)
+        XCTAssertTrue(gate.receive(method: "item/agentMessage/delta", params: ["threadId": "thread", "delta": "unattributed"]).isEmpty)
+        XCTAssertEqual(gate.receive(method: "item/agentMessage/delta", params: ["threadId": "thread", "turnId": "mine", "delta": "second"]).count, 1)
+    }
+
+    func testReadBackUsesOnlyExactThreadAndTurn() {
+        let raw = Self.jsonObject("""
+        {"thread":{"id":"thread","turns":[
+          {"id":"mine","status":"completed","items":[{"id":"a1","type":"agentMessage","text":"mine answer"}]},
+          {"id":"later","status":"completed","items":[{"id":"a2","type":"agentMessage","text":"other answer"}]}
+        ]}}
+        """)
+        let reply = DotDirectProtocol.readNativeTurn(from: raw, threadId: "thread", turnId: "mine")
+        XCTAssertEqual(reply?.text, "mine answer")
+        XCTAssertEqual(reply?.messageId, "dot_a1")
+        XCTAssertEqual(reply?.state, .completed)
+        XCTAssertNil(DotDirectProtocol.readNativeTurn(from: raw, threadId: "wrong", turnId: "mine"))
+        XCTAssertNil(DotDirectProtocol.readNativeTurn(from: raw, threadId: "thread", turnId: "unknown"))
+    }
+
+    func testThreadHandshakeRequiresServerIDAndExpectedResumeID() {
+        XCTAssertEqual(DotDirectProtocol.confirmedThreadID(from: ["thread": ["id": "server"]], expected: nil), "server")
+        XCTAssertNil(DotDirectProtocol.confirmedThreadID(from: ["thread": ["id": ""]], expected: nil))
+        XCTAssertNil(DotDirectProtocol.confirmedThreadID(from: ["thread": ["id": "different"]], expected: "expected"))
+        XCTAssertNil(DotDirectProtocol.confirmedThreadID(from: [:], expected: "expected"))
+    }
+
+    func testNativeTurnCheckpointRoundTripsForLoginScope() throws {
+        let pending = DotNativeTurnCheckpoint(threadId: "thread", turnId: "turn")
+        let encoded = try JSONEncoder().encode(pending)
+        XCTAssertEqual(try JSONDecoder().decode(DotNativeTurnCheckpoint.self, from: encoded), pending)
+        let original = DotDirectCredentials(accessToken: "old", deviceId: "device", chatgptAccountId: "account", localLoginId: "login")
+        var refreshed = original
+        refreshed.accessToken = "new"
+        XCTAssertEqual(original.refreshSessionKey, refreshed.refreshSessionKey)
+        refreshed.localLoginId = "other-login"
+        XCTAssertNotEqual(original.refreshSessionKey, refreshed.refreshSessionKey)
+    }
+
+    func testRefreshHandlerRejectsOlderLoginAndLateTokenResult() {
+        let original = DotDirectCredentials(accessToken: "old", deviceId: "device", savedAt: 100, localLoginId: "first")
+        var refreshed = original
+        refreshed.accessToken = "rotated"
+        refreshed.savedAt = 200
+        XCTAssertTrue(original.acceptsRefresh(original: original, result: refreshed))
+        var nextLogin = original
+        nextLogin.localLoginId = "second"
+        XCTAssertFalse(nextLogin.acceptsRefresh(original: original, result: refreshed))
+        var newer = original
+        newer.savedAt = 300
+        XCTAssertFalse(newer.acceptsRefresh(original: original, result: refreshed))
+    }
+
+    private actor DotRefreshProbe {
+        private(set) var calls = 0
+        func rotate(_ credentials: DotDirectCredentials) async throws -> DotDirectCredentials {
+            calls += 1
+            try await Task.sleep(nanoseconds: 50_000_000)
+            var result = credentials
+            result.accessToken = "rotated"
+            result.refreshToken = "newRefresh"
+            result.expiresAtMs = Date().addingTimeInterval(3600).timeIntervalSince1970 * 1000
+            return result
+        }
+    }
+
+    func testConcurrentRefreshesRotateOnlyOnceAndStaleCallerReusesFreshToken() async throws {
+        let probe = DotRefreshProbe()
+        let client = DotDirectClient(refreshOperation: { credentials, _ in
+            try await probe.rotate(credentials)
+        })
+        let expired = DotDirectCredentials(accessToken: "expired", refreshToken: "oldRefresh",
+            expiresAtMs: 1, localLoginId: "test-login")
+        async let first = client.ensureFreshCredentials(expired)
+        async let second = client.ensureFreshCredentials(expired)
+        let (a, b) = try await (first, second)
+        XCTAssertEqual(a.accessToken, "rotated")
+        XCTAssertEqual(b.accessToken, "rotated")
+        let c = try await client.ensureFreshCredentials(expired, forceRefresh: true)
+        XCTAssertEqual(c.accessToken, "rotated")
+        let calls = await probe.calls
+        XCTAssertEqual(calls, 1)
     }
 
     func testLatestNativeReplyTextReadsMessagesAfterTheLastUserMessage() {
@@ -288,6 +394,7 @@ final class DotDirectTests: XCTestCase {
         XCTAssertFalse(DotDirectClient.isRetryableConnectionError(CancellationError()))
         XCTAssertFalse(DotDirectClient.isRetryableConnectionError(DotDirectError.cancelled))
         XCTAssertFalse(DotDirectClient.isRetryableConnectionError(DotDirectError.unauthorized("expired")))
+        XCTAssertFalse(DotDirectClient.isRetryableConnectionError(DotDirectError.threadStartUnconfirmed("connection dropped")))
         XCTAssertFalse(DotDirectClient.isRetryableConnectionError(DotDirectError.httpError(400, "bad model")))
     }
 

@@ -12,6 +12,10 @@ public enum DotDirectError: LocalizedError, Sendable {
     case cancelled
     case uploadFailed(String)
     case turnTimedOut
+    case threadStartUnconfirmed(String)
+    /// The request may have reached the server. Never automatically submit it again.
+    case turnUnconfirmed(DotNativeTurnCheckpoint, DotNativeTurnUpdate, String)
+    case turnInterrupted(DotNativeTurnUpdate, String)
     /// The turn ended without any text; carries the status the server reported, if any.
     case emptyReply(String?)
 
@@ -36,6 +40,12 @@ public enum DotDirectError: LocalizedError, Sendable {
         case .uploadFailed(let msg): return msg
         case .turnTimedOut:
             return String(localized: "Dot.Direct.TurnTimedOut", defaultValue: "Dot is still working after 15 minutes, so BotLoft stopped waiting. The reply so far is kept and may be incomplete.")
+        case .threadStartUnconfirmed(let detail):
+            return "Dot did not confirm the new thread; no message was dispatched. " + detail
+        case .turnUnconfirmed(_, _, let detail):
+            return "Dot connection lost; the original turn may still be running. Refresh to check its result. " + detail
+        case .turnInterrupted(_, let detail):
+            return "Dot generation interrupted. The partial reply has been kept. " + detail
         case .emptyReply(let status):
             guard let status, !status.isEmpty, status != "completed" else {
                 return String(localized: "Dot.Direct.EmptyReply", defaultValue: "Dot finished this turn without a text reply. Please try again.")
@@ -68,12 +78,20 @@ public actor DotDirectClient {
     private var modelsCache: (accountKey: String, models: [DotDirectModelOption], fetchedAt: Date)?
     private var mediaDataURLCache: [String: SyncedMediaPart] = [:]
     private var roomDotMemberIdsByRoomId: [String: Set<String>] = [:]
-    private var refreshedCredentialsHandler: (@Sendable (DotDirectCredentials) async -> Void)?
+    private var refreshedCredentialsHandler: (@Sendable (DotDirectCredentials, DotDirectCredentials) async -> Void)?
+    private struct RefreshFlight {
+        let id: UUID
+        let task: Task<DotDirectCredentials, Error>
+    }
+    private var refreshFlights: [String: RefreshFlight] = [:]
+    private var refreshedCredentials: [String: DotDirectCredentials] = [:]
+    private let refreshOperation: @Sendable (DotDirectCredentials, URLSession) async throws -> DotDirectCredentials
     private var activeNativeTurns: [String: ActiveNativeTurn] = [:]
     private let modelsTTL: TimeInterval = 10 * 60
     private let maxMediaBytes = 15 * 1024 * 1024
 
     public init() {
+        self.refreshOperation = Self.defaultRefreshOperation
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
@@ -84,7 +102,19 @@ public actor DotDirectClient {
         self.session = URLSession(configuration: config)
     }
 
-    public func setRefreshedCredentialsHandler(_ handler: (@Sendable (DotDirectCredentials) async -> Void)?) {
+    init(refreshOperation: @escaping @Sendable (DotDirectCredentials, URLSession) async throws -> DotDirectCredentials) {
+        self.refreshOperation = refreshOperation
+        self.session = URLSession(configuration: .ephemeral)
+    }
+
+    private static let defaultRefreshOperation: @Sendable (DotDirectCredentials, URLSession) async throws -> DotDirectCredentials = { credentials, session in
+        guard let refreshToken = credentials.refreshToken else {
+            throw DotDirectError.unauthorized("Missing Dot refresh token")
+        }
+        return try await DotOAuthSession.refreshOAuthToken(refreshToken: refreshToken, existing: credentials, session: session)
+    }
+
+    public func setRefreshedCredentialsHandler(_ handler: (@Sendable (DotDirectCredentials, DotDirectCredentials) async -> Void)?) {
         refreshedCredentialsHandler = handler
     }
 
@@ -93,6 +123,9 @@ public actor DotDirectClient {
         mediaDataURLCache.removeAll()
         roomDotMemberIdsByRoomId.removeAll()
         activeNativeTurns.removeAll()
+        for flight in refreshFlights.values { flight.task.cancel() }
+        refreshFlights.removeAll()
+        refreshedCredentials.removeAll()
     }
 
     /// Ensures the OAuth access token is valid, automatically refreshing via `refresh_token`
@@ -101,30 +134,59 @@ public actor DotDirectClient {
         _ credentials: DotDirectCredentials,
         forceRefresh: Bool = false
     ) async throws -> DotDirectCredentials {
-        if !forceRefresh && !credentials.isAccessTokenExpired(skewSeconds: 120) {
-            return credentials
+        let key = credentials.refreshSessionKey
+        // Reuse a refresh that already rotated the input token. A caller that still holds
+        // the old token must not trigger another refresh with that old refresh_token.
+        let latest = refreshedCredentials[key] ?? credentials
+        if let flight = refreshFlights[key] {
+            return try await awaitRefresh(flight, key: key, original: latest)
         }
-        guard credentials.canRefreshOAuth, let refreshToken = credentials.refreshToken else {
-            if credentials.isAccessTokenExpired(skewSeconds: 0) {
+        if latest.accessToken != credentials.accessToken,
+           !latest.isAccessTokenExpired(skewSeconds: 120) {
+            return latest
+        }
+        if !forceRefresh && !latest.isAccessTokenExpired(skewSeconds: 120) {
+            return latest
+        }
+        guard latest.canRefreshOAuth else {
+            if latest.isAccessTokenExpired(skewSeconds: 0) {
                 throw DotDirectError.unauthorized(
                     String(localized: "Dot.Direct.SessionExpired", defaultValue: "Your ChatGPT Dot sign-in expired. Please sign in again.")
                 )
             }
-            return credentials
+            return latest
         }
+
+        let operation = refreshOperation
+        let session = self.session
+        let flight = RefreshFlight(id: UUID(), task: Task {
+            try await operation(latest, session)
+        })
+        refreshFlights[key] = flight
+        return try await awaitRefresh(flight, key: key, original: latest)
+    }
+
+    private func awaitRefresh(_ flight: RefreshFlight, key: String, original: DotDirectCredentials) async throws -> DotDirectCredentials {
         do {
-            let refreshed = try await DotOAuthSession.refreshOAuthToken(
-                refreshToken: refreshToken,
-                existing: credentials,
-                session: session
-            )
-            if let handler = refreshedCredentialsHandler {
-                await handler(refreshed)
+            let refreshed = try await flight.task.value
+            if refreshFlights[key]?.id == flight.id {
+                // Publish only once even if several callers were awaiting the same task.
+                refreshFlights.removeValue(forKey: key)
+                refreshedCredentials[key] = refreshed
+                refreshedCredentials[refreshed.refreshSessionKey] = refreshed
+                if let handler = refreshedCredentialsHandler {
+                    await handler(original, refreshed)
+                }
+            } else if refreshedCredentials[key]?.accessToken != refreshed.accessToken {
+                // The login was invalidated while refresh was running.
+                throw DotDirectError.cancelled
             }
+            try Task.checkCancellation()
             return refreshed
-        } catch let oauthErr as DotOAuthError {
-            throw DotDirectError.unauthorized(oauthErr.localizedDescription)
         } catch {
+            if refreshFlights[key]?.id == flight.id { refreshFlights.removeValue(forKey: key) }
+            if error is CancellationError { throw DotDirectError.cancelled }
+            if let dotError = error as? DotDirectError { throw dotError }
             throw DotDirectError.unauthorized(error.localizedDescription)
         }
     }
@@ -821,7 +883,7 @@ public actor DotDirectClient {
         let result = try await performAppServerUnaryRPC(
             credentials: credentials,
             method: "thread/read",
-            params: ["threadId": threadId]
+            params: ["threadId": threadId, "includeTurns": true]
         )
         guard let result else { return [] }
         return DotDirectProtocol.parseNativeThreadMessages(from: result, botId: botId, accountId: accountId)
@@ -834,6 +896,7 @@ public actor DotDirectClient {
         model: String,
         effort: String = "medium",
         turnKey: String? = nil,
+        onCheckpoint: @escaping @Sendable (DotNativeTurnCheckpoint) async -> Void = { _ in },
         onUpdate: @escaping @Sendable (DotNativeTurnUpdate) async -> Void
     ) async throws -> DotNativeTurnUpdate {
         let activeCreds = try await ensureFreshCredentials(credentials)
@@ -847,7 +910,10 @@ public actor DotDirectClient {
         var nextId = prepared.nextId
         let trackingKey = turnKey ?? UUID().uuidString
         defer {
-            activeNativeTurns.removeValue(forKey: trackingKey)
+            // An older cancelled turn must not remove a newer turn's socket.
+            if activeNativeTurns[trackingKey]?.ws === ws {
+                activeNativeTurns.removeValue(forKey: trackingKey)
+            }
             ws.cancel(with: .normalClosure, reason: nil)
         }
 
@@ -861,10 +927,49 @@ public actor DotDirectClient {
             model: model,
             effort: effort
         )
-        try await sendRPC(ws: ws, id: turnStartId, method: "turn/start", params: turnParams)
-
         let accumulator = DotNativeStreamAccumulator(threadId: activeThreadId)
+        var gate = DotNativeTurnReceiptGate(threadId: activeThreadId)
+        var checkpoint = DotNativeTurnCheckpoint(threadId: activeThreadId, turnId: nil)
+        try Task.checkCancellation()
+        // Persist the verified thread before dispatch, even if the receipt is lost.
+        await onCheckpoint(checkpoint)
+        try Task.checkCancellation()
+        do {
+            try await sendRPC(ws: ws, id: turnStartId, method: "turn/start", params: turnParams)
+        } catch {
+            if Task.isCancelled { throw DotDirectError.cancelled }
+            throw DotDirectError.turnUnconfirmed(checkpoint, accumulator.makeSnapshot(done: false, state: .unknown), error.localizedDescription)
+        }
         let startedAt = Date()
+
+        func reconcile(_ detail: String) async throws -> DotNativeTurnUpdate {
+            let partial = accumulator.makeSnapshot(done: false, state: .unknown)
+            // Without a turn receipt there is no safe way to attribute a history entry to
+            // this send. Do not select the latest answer or send a second turn/start.
+            if checkpoint.turnId != nil,
+               let recovered = try? await readNativeTurn(credentials: activeCreds, checkpoint: checkpoint) {
+                let terminal = recovered.state == .completed || recovered.state == .interrupted || recovered.state == .failed
+                let text = recovered.text.isEmpty || (!terminal && recovered.text.count < partial.text.count)
+                    ? partial.text : recovered.text
+                try Task.checkCancellation()
+                let merged = DotNativeTurnUpdate(messageId: recovered.messageId.isEmpty ? partial.messageId : recovered.messageId,
+                    threadId: activeThreadId, text: text, thought: partial.thought,
+                    tools: partial.tools, done: recovered.state == .completed, state: recovered.state)
+                await onUpdate(merged)
+                if recovered.state == .completed {
+                    if gate.didDropEvents && recovered.text.isEmpty {
+                        throw DotDirectError.turnUnconfirmed(checkpoint, partial, "Stream replay was incomplete and no exact server reply was found.")
+                    }
+                    if !text.isEmpty { return merged }
+                    throw DotDirectError.emptyReply("completed")
+                }
+                if recovered.state == .interrupted || recovered.state == .failed {
+                    throw DotDirectError.turnInterrupted(merged, detail)
+                }
+                throw DotDirectError.turnUnconfirmed(checkpoint, merged, detail)
+            }
+            throw DotDirectError.turnUnconfirmed(checkpoint, partial, detail)
+        }
 
         func sendUncancelledInterruptIfPossible() async {
             guard let remoteTurn = accumulator.remoteTurnId, !remoteTurn.isEmpty else { return }
@@ -895,74 +1000,79 @@ public actor DotDirectClient {
             let frame: [String: Any]
             do {
                 frame = try await receiveJSONFrame(ws: ws)
-            } catch is CancellationError {
-                await sendUncancelledInterruptIfPossible()
-                throw DotDirectError.cancelled
-            } catch let err as DotDirectError {
-                if case .cancelled = err {
-                    await sendUncancelledInterruptIfPossible()
-                }
-                throw err
             } catch {
-                if !accumulator.text.isEmpty {
-                    return accumulator.makeSnapshot(done: true)
+                if Task.isCancelled || error is CancellationError {
+                    await sendUncancelledInterruptIfPossible()
+                    throw DotDirectError.cancelled
                 }
-                throw DotDirectError.network(error.localizedDescription)
+                // The receive helper wraps network failures in DotDirectError; handle
+                // both wrapped and raw failures here, never mark partial text complete.
+                return try await reconcile(error.localizedDescription)
             }
 
+            let events: [DotNativeTurnReceiptGate.Event]
             if let respId = frame["id"] as? Int, respId == turnStartId {
                 if let errObj = frame["error"] as? [String: Any] {
                     let msg = (errObj["message"] as? String) ?? "Dot turn/start failed"
                     throw DotDirectError.httpError(400, msg)
                 }
-                if let resObj = frame["result"] as? [String: Any],
-                   let turnObj = resObj["turn"] as? [String: Any],
-                   let tid = turnObj["id"] as? String, !tid.isEmpty {
-                    activeNativeTurns[trackingKey]?.turnId = tid
-                    // Follow this turn only, not one that was already running in the thread.
-                    accumulator.pinTurn(tid)
+                guard let resObj = frame["result"] as? [String: Any],
+                      let turnObj = resObj["turn"] as? [String: Any],
+                      let tid = turnObj["id"] as? String, !tid.isEmpty else {
+                    throw DotDirectError.turnUnconfirmed(checkpoint, accumulator.makeSnapshot(done: false, state: .unknown), "Missing turn/start receipt ID")
                 }
+                if activeNativeTurns[trackingKey]?.ws === ws {
+                    activeNativeTurns[trackingKey]?.turnId = tid
+                }
+                checkpoint = DotNativeTurnCheckpoint(threadId: activeThreadId, turnId: tid)
+                accumulator.pinTurn(tid)
+                await onCheckpoint(checkpoint)
+                events = gate.accept(turnId: tid)
+            } else if let method = frame["method"] as? String {
+                events = gate.receive(method: method, params: frame["params"] as? [String: Any] ?? [:])
+            } else {
                 continue
             }
 
-            guard let method = frame["method"] as? String else { continue }
-            let params = frame["params"] as? [String: Any] ?? [:]
-            let outcome = accumulator.push(method: method, params: params)
-            if let remoteTurn = accumulator.remoteTurnId, !remoteTurn.isEmpty {
-                activeNativeTurns[trackingKey]?.turnId = remoteTurn
-            }
-            switch outcome {
-            case .ignored:
-                continue
-            case .failed(let msg):
-                throw DotDirectError.httpError(400, msg)
-            case .update(let snap):
-                if snap.done, snap.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    // The turn ended without streaming any text. Dot may still have written its
-                    // reply to the thread, so read it back before reporting an empty turn.
-                    let recovered = await readLatestNativeReplyText(credentials: activeCreds, threadId: activeThreadId)
-                    guard !recovered.isEmpty else {
-                        throw DotDirectError.emptyReply(accumulator.completionStatus)
+            for event in events {
+                let outcome = accumulator.push(method: event.method, params: event.params)
+                switch outcome {
+                case .ignored:
+                    continue
+                case .failed(let msg):
+                    let partial = accumulator.makeSnapshot(done: false, state: .failed)
+                    await onUpdate(partial)
+                    throw DotDirectError.turnInterrupted(partial, msg)
+                case .update(let snap):
+                    await onUpdate(snap)
+                    switch snap.state {
+                    case .completed:
+                        if gate.didDropEvents || snap.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            return try await reconcile("Dot completed without streamed text")
+                        }
+                        return snap
+                    case .interrupted, .failed:
+                        throw DotDirectError.turnInterrupted(snap, snap.state.rawValue)
+                    case .unknown:
+                        return try await reconcile("Dot reported an unknown terminal state")
+                    case .running:
+                        continue
                     }
-                    let filled = DotNativeTurnUpdate(
-                        messageId: snap.messageId,
-                        threadId: snap.threadId,
-                        text: recovered,
-                        thought: snap.thought,
-                        tools: snap.tools,
-                        done: true
-                    )
-                    await onUpdate(filled)
-                    return filled
-                }
-                await onUpdate(snap)
-                if snap.done {
-                    return snap
                 }
             }
         }
 
-        throw DotDirectError.turnTimedOut
+        return try await reconcile("Dot turn watch timed out")
+    }
+
+    /// Read back the original turn only; this never calls turn/start or guesses a turn ID.
+    public func readNativeTurn(credentials: DotDirectCredentials, checkpoint: DotNativeTurnCheckpoint) async throws -> DotNativeTurnUpdate? {
+        guard let turnId = checkpoint.turnId, !turnId.isEmpty else { return nil }
+        guard let raw = try await performAppServerUnaryRPC(
+            credentials: credentials, method: "thread/read",
+            params: ["threadId": checkpoint.threadId, "includeTurns": true]
+        ) else { return nil }
+        return DotDirectProtocol.readNativeTurn(from: raw, threadId: checkpoint.threadId, turnId: turnId)
     }
 
     /// Opens the App-Server socket and starts or resumes the thread. Nothing has been asked of
@@ -999,17 +1109,6 @@ public actor DotDirectClient {
         return (error as NSError).domain == NSPOSIXErrorDomain
     }
 
-    /// The reply Dot wrote for the latest user message of a thread, read back from the server.
-    private func readLatestNativeReplyText(credentials: DotDirectCredentials, threadId: String) async -> String {
-        guard !threadId.isEmpty,
-              let result = try? await performAppServerUnaryRPC(
-                  credentials: credentials,
-                  method: "thread/read",
-                  params: ["threadId": threadId, "includeTurns": true]
-              ) else { return "" }
-        return DotDirectProtocol.latestNativeReplyText(from: result)
-    }
-
     private func prepareNativeThread(
         ws: URLSessionWebSocketTask,
         requestedThreadId: String?,
@@ -1030,28 +1129,32 @@ public actor DotDirectClient {
             nextId += 1
             let resumeParams = DotDirectProtocol.buildThreadResumeParams(threadId: requested, model: model)
             try await sendRPC(ws: ws, id: resumeId, method: "thread/resume", params: resumeParams)
-            if let res = try? await waitForRPCResponse(ws: ws, expectedId: resumeId),
-               let dict = res as? [String: Any],
-               let thread = dict["thread"] as? [String: Any],
-               let tid = thread["id"] as? String, !tid.isEmpty {
-                activeThreadId = tid
-            } else {
-                activeThreadId = requested
+            let res = try await waitForRPCResponse(ws: ws, expectedId: resumeId)
+            guard let tid = DotDirectProtocol.confirmedThreadID(from: res, expected: requested) else {
+                throw DotDirectError.httpError(400, "Dot thread/resume did not confirm the requested thread")
             }
+            activeThreadId = tid
         }
         if activeThreadId.isEmpty {
             let startId = nextId
             nextId += 1
             let startParams = DotDirectProtocol.buildThreadStartParams(model: model)
-            try await sendRPC(ws: ws, id: startId, method: "thread/start", params: startParams)
-            let res = try await waitForRPCResponse(ws: ws, expectedId: startId)
-            if let dict = res as? [String: Any],
-               let thread = dict["thread"] as? [String: Any],
-               let tid = thread["id"] as? String, !tid.isEmpty {
-                activeThreadId = tid
-            } else {
-                activeThreadId = UUID().uuidString.lowercased()
+            let res: Any?
+            do {
+                try await sendRPC(ws: ws, id: startId, method: "thread/start", params: startParams)
+                res = try await waitForRPCResponse(ws: ws, expectedId: startId)
+            } catch {
+                if Self.isRetryableConnectionError(error) {
+                    // The server might have created an empty thread before the socket dropped.
+                    // Do not retry thread/start blindly after dispatch.
+                    throw DotDirectError.threadStartUnconfirmed(error.localizedDescription)
+                }
+                throw error
             }
+            guard let tid = DotDirectProtocol.confirmedThreadID(from: res, expected: nil) else {
+                throw DotDirectError.httpError(400, "Dot thread/start did not return a server thread ID")
+            }
+            activeThreadId = tid
         }
 
         return (activeThreadId, nextId)
