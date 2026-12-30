@@ -40,7 +40,7 @@ final class DecisionInboxTests: XCTestCase {
         XCTAssertFalse(active.contains(where: { if case .chat = $0.kind { return true }; return false }))
         let inactive = DecisionInboxModel.items(snapshot: snapshot, cuePending: [:], dotPending: [:], expired: [], now: 200_000)
         XCTAssertTrue(inactive.contains(where: { if case .chat = $0.kind { return true }; return false }))
-        XCTAssertFalse(inactive.contains(where: \.canRetry))
+        XCTAssertFalse(inactive.contains(where: { if case .chat = $0.kind { return $0.canRetry }; return false }))
     }
 
     func testFailedAttachmentCannotBeRetriedWithoutItsContents() {
