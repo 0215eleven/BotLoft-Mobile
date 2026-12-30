@@ -99,7 +99,7 @@ extension BotLoftStore {
             snapshot = loaded
         }
         isWorkspaceLoaded = true
-        if cueDirectCredentials != nil && !cueAgents.isEmpty { ensureNativeCueBots() }
+        if cueDirectCredentials != nil { ensureNativeCueBots() }
         for botId in cuePendingByBotId.keys { scheduleCueReconciliation(botId: botId) }
         cleanUpRetiredGeminiOAuth()
     }

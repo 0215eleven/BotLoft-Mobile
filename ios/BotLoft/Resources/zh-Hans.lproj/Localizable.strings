@@ -429,3 +429,8 @@
 "Cue.Pending.Check" = "核对原回合";
 "Cue.Diagnostics.Copy" = "复制 Cue 事件日志";
 "Cue.Diagnostics.Copied" = "Cue 事件日志已复制";
+"Cue.Agent.Loading" = "Cue Agent";
+"Cue.Agent.Select" = "选择 Cue Agent";
+"Cue.LocalClear.Title" = "仅清除本机 Cue 记录？";
+"Cue.LocalClear.Action" = "仅清本机记录";
+"Cue.LocalClear.Warning" = "云端会话仍保留；这不会在服务端新建会话。Cue 上正在生成的回复仍可能完成。";

@@ -189,3 +189,64 @@ final class CueStabilityProtocolTests: XCTestCase {
         for secret in ["SECRET", "PRIVATE CHAT", "private-session"] { XCTAssertFalse(exported.contains(secret)) }
     }
 }
+
+@MainActor
+final class CueSingleConversationTests: XCTestCase {
+    func testLegacyAgentsBecomeOneCueBotWithoutDiscardingMessagesOrManualWebBot() {
+        let store = BotLoftStore()
+        let credentials = CueDirectCredentials(token: "test", userId: "test-user", name: "Cue")
+        store.cueDirectCredentials = credentials
+        store.cueAgents = [
+            CueAgent(id: "main", sessionId: "main-session", name: "Cue", isManus: true),
+            CueAgent(id: "eek", sessionId: "eek-session", name: "EEk", isManus: false)
+        ]
+        let main = SyncedBot(id: "bot_ios_cue_main", platformId: .cue, name: "Cue",
+                             groupId: "grp", activeAccountId: "acc_ios_cue_direct", activeSessionId: "main-session")
+        let eek = SyncedBot(id: "bot_ios_cue_eek", platformId: .cue, name: "EEk",
+                            groupId: "grp", activeAccountId: "acc_ios_cue_direct", activeSessionId: "eek-session")
+        let manual = SyncedBot(id: "user-web-cue", platformId: .cue, name: "My Cue Web",
+                               groupId: "grp", activeAccountId: "other", standaloneUrl: "https://cue.im")
+        store.snapshot.bots = [main, eek, manual]
+        store.snapshot.selectedBotId = eek.id
+        store.snapshot.messages[eek.id] = [SyncedMessage(id: "eek-answer", botId: eek.id,
+            accountId: eek.activeAccountId, role: "bot", text: "Existing EEk reply", createdAt: 2000)]
+        store.snapshot.rooms = [SyncedRoom(id: "room_ios_test", title: "Test",
+            members: [SyncedRoomMember(botId: main.id, name: main.name, platformId: "cue"),
+                      SyncedRoomMember(botId: eek.id, name: eek.name, platformId: "cue")])]
+        store.ensureNativeCueBots()
+        let native = store.snapshot.bots.filter { $0.platformId == .cue && !$0.isStandaloneWeb }
+        XCTAssertEqual(native.map(\.id), [BotLoftStore.nativeCueBotId])
+        XCTAssertTrue(store.snapshot.bots.contains(where: { $0.id == manual.id }))
+        XCTAssertEqual(store.snapshot.selectedBotId, BotLoftStore.nativeCueBotId)
+        XCTAssertEqual(store.snapshot.messages[BotLoftStore.nativeCueBotId]?.map(\.text), ["Existing EEk reply"])
+        XCTAssertEqual(store.snapshot.collaborationRooms.first?.members.map(\.botId), [BotLoftStore.nativeCueBotId])
+        XCTAssertEqual(store.selectedCueAgent?.id, "main")
+    }
+
+    func testSelectingAgentChangesOnlyFutureTargetAndClearStaysLocal() {
+        let old = UserDefaults.standard.object(forKey: BotLoftStore.cueLocalClearKey)
+        defer {
+            if let old { UserDefaults.standard.set(old, forKey: BotLoftStore.cueLocalClearKey) }
+            else { UserDefaults.standard.removeObject(forKey: BotLoftStore.cueLocalClearKey) }
+        }
+        let store = BotLoftStore()
+        store.cueDirectCredentials = CueDirectCredentials(token: "test", userId: "cue-test-user", name: "Cue")
+        let main = CueAgent(id: "main", sessionId: "main-session", name: "Cue", isManus: true)
+        let eek = CueAgent(id: "eek", sessionId: "eek-session", name: "EEk", isManus: false)
+        store.cueAgents = [main, eek]
+        store.ensureNativeCueBots()
+        let bot = store.snapshot.bots.first { $0.id == BotLoftStore.nativeCueBotId }!
+        store.snapshot.messages[bot.id] = [SyncedMessage(id: "original", botId: bot.id,
+            accountId: bot.activeAccountId, role: "user", text: "Keep until clear", createdAt: 1)]
+        store.selectCueAgent(eek)
+        XCTAssertEqual(store.selectedCueAgent?.id, "eek")
+        XCTAssertEqual(store.snapshot.bots.first(where: { $0.id == bot.id })?.activeSessionId, "eek-session")
+        XCTAssertEqual(store.snapshot.messages[bot.id]?.first?.text, "Keep until clear")
+        store.clearLocalCueHistory(for: bot)
+        XCTAssertEqual(store.snapshot.messages[bot.id], [])
+        XCTAssertEqual(store.snapshot.bots.first(where: { $0.id == bot.id })?.activeSessionId, "eek-session")
+        let remote = [CueRemoteMessage(id: "old", role: "bot", text: "Cloud remains", timestamp: 1)]
+        XCTAssertTrue(store.visibleCueHistory(remote, sessionId: "main-session").isEmpty)
+        XCTAssertTrue(store.visibleCueHistory(remote, sessionId: "eek-session").isEmpty)
+    }
+}

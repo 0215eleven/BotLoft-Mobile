@@ -78,27 +78,159 @@ extension BotLoftStore {
         cueCreditsLoading = false
     }
 
-     func ensureNativeCueBots() {
+    public static let nativeCueBotId = "bot_ios_cue_direct"
+
+    public var selectedCueAgent: CueAgent? {
+        let session = snapshot.bots.first(where: { $0.id == Self.nativeCueBotId })?.activeSessionId
+        return cueAgents.first(where: { $0.sessionId == session }) ??
+            cueAgents.first(where: \.isManus) ?? cueAgents.first
+    }
+
+    public func selectCueAgent(_ agent: CueAgent) {
+        guard cueAgents.contains(agent), cuePendingByBotId[Self.nativeCueBotId] == nil,
+              cueDirectTasks[Self.nativeCueBotId] == nil,
+              let index = snapshot.bots.firstIndex(where: { $0.id == Self.nativeCueBotId }) else { return }
+        snapshot.bots[index].activeSessionId = agent.sessionId
+        cueDirectStatusError = nil
+        scheduleCacheSave()
+    }
+
+    func ensureNativeCueBots() {
         guard let credentials = cueDirectCredentials else { return }
+        let accountId = "acc_ios_cue_direct"
+        let legacyBots = snapshot.bots.filter { bot in
+            bot.platformId == .cue && !bot.isStandaloneWeb && bot.activeAccountId == accountId &&
+                bot.id.hasPrefix("bot_ios_cue_") && bot.id != Self.nativeCueBotId
+        }
+        let primaryAgent = cueAgents.first(where: \.isManus) ?? cueAgents.first
+        let session = primaryAgent?.sessionId ?? legacyBots.first(where: { $0.name == "Cue" })?.activeSessionId ?? legacyBots.first?.activeSessionId
+        guard session != nil || snapshot.bots.contains(where: { $0.id == Self.nativeCueBotId }) else { return }
         let groupId: String
         if let first = snapshot.groups.first { groupId = first.id }
         else { groupId = SyncedGroup.standaloneDefault.id; snapshot.groups.append(.standaloneDefault) }
-        let accountId = "acc_ios_cue_direct"
         snapshot.accounts[accountId] = SyncedAccount(id: accountId, platformId: .cue,
-                                                       displayName: credentials.name, handle: "cue.im", status: .online)
-        for agent in cueAgents {
-            let id = "bot_ios_cue_\(agent.id)"
-            if let idx = snapshot.bots.firstIndex(where: { $0.id == id }) {
-                snapshot.bots[idx].activeSessionId = agent.sessionId
-                unhideBot(botId: id)
-            } else {
-                let bot = SyncedBot(id: id, platformId: .cue, name: agent.name,
-                                    groupId: groupId, activeAccountId: accountId, activeSessionId: agent.sessionId)
-                snapshot.bots.insert(bot, at: 0)
-                snapshot.messages[id] = []
+                                                       displayName: credentials.name, handle: "cue.im",
+                                                       status: isCueDirectSignedIn ? .online : .offline)
+        if let index = snapshot.bots.firstIndex(where: { $0.id == Self.nativeCueBotId }) {
+            let selected = snapshot.bots[index].activeSessionId
+            if selected == nil || (!cueAgents.isEmpty && !cueAgents.contains(where: { $0.sessionId == selected })) {
+                snapshot.bots[index].activeSessionId = session
+            }
+            snapshot.bots[index].name = "Cue"
+        } else {
+            let selected = legacyBots.first(where: { cuePendingByBotId[$0.id] != nil })?.activeSessionId ?? session
+            snapshot.bots.insert(SyncedBot(id: Self.nativeCueBotId, platformId: .cue, name: "Cue",
+                                           groupId: groupId, activeAccountId: accountId,
+                                           activeSessionId: selected), at: 0)
+        }
+        let mainId = Self.nativeCueBotId
+        for legacy in legacyBots {
+            // Convert disk-backed media before dropping its old conversation directory.
+            var merged = snapshot.messages[mainId] ?? []
+            var canRemove = true
+            for message in snapshot.messages[legacy.id] ?? [] {
+                var media: [SyncedMediaPart] = []
+                for part in message.media ?? [] {
+                    if WorkspaceDiskStore.isMediaReference(part.path) {
+                        guard let dataURL = Self.storedMediaDataURL(reference: part.path, botId: legacy.id) else {
+                            canRemove = false
+                            break
+                        }
+                        media.append(SyncedMediaPart(kind: part.kind, path: dataURL,
+                                                     name: part.name, mimeType: part.mimeType))
+                    } else { media.append(part) }
+                }
+                if !canRemove { break }
+                let id = merged.contains(where: { $0.id == message.id }) ? "\(legacy.id)_\(message.id)" : message.id
+                merged.append(SyncedMessage(id: id, botId: mainId, accountId: accountId,
+                                            role: message.role, text: message.text,
+                                            createdAt: message.createdAt, delivery: message.delivery,
+                                            error: message.error, tools: message.tools, media: media))
+            }
+            guard canRemove else { hideBot(botId: legacy.id); continue }
+            snapshot.messages[mainId] = merged.sorted { $0.createdAt < $1.createdAt }
+            if let pending = cuePendingByBotId.removeValue(forKey: legacy.id) {
+                if cuePendingByBotId[mainId] == nil { cuePendingByBotId[mainId] = pending }
+            }
+            cueDirectGeneration[legacy.id, default: 0] &+= 1
+            cueDirectTasks.removeValue(forKey: legacy.id)?.cancel()
+            cueReconcileTasks.removeValue(forKey: legacy.id)?.cancel()
+            snapshot.messages.removeValue(forKey: legacy.id)
+            snapshot.bots.removeAll { $0.id == legacy.id }
+            if snapshot.selectedBotId == legacy.id { snapshot.selectedBotId = mainId }
+            for roomIndex in (snapshot.rooms ?? []).indices {
+                let room = snapshot.rooms![roomIndex]
+                var seen = Set<String>()
+                let members = room.members.map { member in
+                    guard member.botId == legacy.id else { return member }
+                    return SyncedRoomMember(botId: mainId, name: "Cue", platformId: PlatformId.cue.rawValue,
+                                            role: member.role, state: "idle")
+                }.filter { seen.insert($0.botId).inserted }
+                let tasks = room.tasks.map { task in
+                    guard task.assigneeBotId == legacy.id else { return task }
+                    return SyncedRoomTask(id: task.id, assigneeBotId: mainId, assigneeName: "Cue",
+                                          prompt: task.prompt, assignedBy: task.assignedBy,
+                                          state: task.state, updatedAt: task.updatedAt)
+                }
+                let messages = room.messages.map { message in
+                    guard message.authorBotId == legacy.id else { return message }
+                    return SyncedRoomMessage(id: message.id, author: message.author,
+                        authorBotId: mainId, text: message.text, createdAt: message.createdAt,
+                        notice: message.notice, final: message.final,
+                        handoffBotIds: message.handoffBotIds, media: message.media,
+                        delivery: message.delivery, error: message.error)
+                }
+                snapshot.rooms![roomIndex] = SyncedRoom(id: room.id, title: room.title, pinned: room.pinned,
+                    mode: room.mode, coordinatorId: room.coordinatorId == legacy.id ? mainId : room.coordinatorId,
+                    goal: room.goal, isFinal: room.isFinal, running: room.running,
+                    speaker: room.speaker, turn: room.turn, turnLimit: room.turnLimit,
+                    error: room.error, taskCounts: room.taskCounts, members: members, tasks: tasks,
+                    messages: messages, liveReply: room.liveReply, workingMemory: room.workingMemory,
+                    updatedAtMs: room.updatedAtMs)
+                var sessionMap = localRoomSessionMap[room.id] ?? [:]
+                if let oldSession = sessionMap.removeValue(forKey: legacy.id) {
+                    if sessionMap[mainId] == nil { sessionMap[mainId] = oldSession }
+                    localRoomSessionMap[room.id] = sessionMap
+                    persistLocalRoomSessionMap()
+                }
             }
         }
-        scheduleCacheSave()
+        if let pending = cuePendingByBotId[mainId],
+           let index = snapshot.bots.firstIndex(where: { $0.id == mainId }) {
+            snapshot.bots[index].activeSessionId = pending.checkpoint.sessionId
+            persistCuePending()
+            scheduleCueReconciliation(botId: mainId)
+        }
+        unhideBot(botId: mainId)
+        flushCacheToDisk()
+    }
+
+    public func clearLocalCueHistory(for bot: SyncedBot) {
+        guard isCueDirectActive(for: bot) else { return }
+        cueDirectGeneration[bot.id, default: 0] &+= 1
+        cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
+        cueReconcileTasks.removeValue(forKey: bot.id)?.cancel()
+        typingByBotId[bot.id] = false
+        cuePendingByBotId.removeValue(forKey: bot.id)
+        persistCuePending()
+        let cutoff = Date().timeIntervalSince1970 * 1_000
+        if let userId = cueDirectCredentials?.userId {
+            cueLocalClearBySession["\(userId)|*"] = cutoff
+        }
+        for session in Set(cueAgents.map(\.sessionId) + [bot.activeSessionId].compactMap { $0 }) {
+            cueLocalClearBySession["\(cueDirectCredentials?.userId ?? "")|\(session)"] = cutoff
+        }
+        UserDefaults.standard.set(cueLocalClearBySession, forKey: Self.cueLocalClearKey)
+        snapshot.messages[bot.id] = []
+        cueDirectStatusError = nil
+        flushCacheToDisk()
+    }
+
+    public func visibleCueHistory(_ remote: [CueRemoteMessage], sessionId: String) -> [CueRemoteMessage] {
+        let userId = cueDirectCredentials?.userId ?? ""
+        let cutoff = max(cueLocalClearBySession["\(userId)|*"] ?? 0,
+                         cueLocalClearBySession["\(userId)|\(sessionId)"] ?? 0)
+        return remote.filter { $0.timestamp >= cutoff }
     }
 
     public func refreshCueHistory(for bot: SyncedBot, force: Bool = false) async {
@@ -107,7 +239,8 @@ extension BotLoftStore {
         if !force && cueDirectTasks[bot.id] != nil { return }
         let generation = cueDirectGeneration[bot.id] ?? 0
         do {
-            let remote = try await CueDirectClient.shared.history(credentials: credentials, sessionId: sessionId)
+            let remote = visibleCueHistory(try await CueDirectClient.shared.history(
+                credentials: credentials, sessionId: sessionId), sessionId: sessionId)
             guard cueDirectGeneration[bot.id, default: 0] == generation,
                   cueDirectCredentials?.token == credentials.token else { return }
             let pending = cuePendingByBotId[bot.id]
