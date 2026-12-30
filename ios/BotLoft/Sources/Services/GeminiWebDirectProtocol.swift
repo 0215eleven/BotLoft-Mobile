@@ -1303,19 +1303,20 @@ public final class GeminiWebBatchexecuteParser {
             let bodyStart = buffer.index(after: newlineIdx)
             let isCRLF = buffer[newlineIdx] == "\r\n"
 
-            let remainingCount = buffer.utf8.distance(from: bodyStart, to: buffer.endIndex)
+            // batchexecute length prefixes count UTF-16 code units (JavaScript string length), not UTF-8 bytes.
+            let remainingCount = buffer.utf16.distance(from: bodyStart, to: buffer.endIndex)
             let adjustedLen = max(0, frameLen - (isCRLF ? 2 : 1))
             if remainingCount < adjustedLen {
                 break
             }
 
-            let candidateEnd = buffer.utf8.index(bodyStart, offsetBy: adjustedLen)
+            let candidateEnd = buffer.utf16.index(bodyStart, offsetBy: adjustedLen)
             let endIdx: String.Index
             if candidateEnd > bodyStart,
                buffer[buffer.index(before: candidateEnd)] == "\n" || buffer[buffer.index(before: candidateEnd)] == "\r\n" {
                 endIdx = candidateEnd
             } else if remainingCount >= frameLen {
-                endIdx = buffer.utf8.index(bodyStart, offsetBy: frameLen)
+                endIdx = buffer.utf16.index(bodyStart, offsetBy: frameLen)
             } else if let lineEnd = buffer[bodyStart...].firstIndex(where: { $0 == "\n" || $0 == "\r\n" }) {
                 endIdx = buffer.index(after: lineEnd)
             } else {

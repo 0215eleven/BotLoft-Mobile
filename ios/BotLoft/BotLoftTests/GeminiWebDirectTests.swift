@@ -169,7 +169,7 @@ final class GeminiWebDirectTests: XCTestCase {
         let encoded = try XCTUnwrap(GeminiWebDirectProtocol.jsonString(inner))
         let outer = try XCTUnwrap(GeminiWebDirectProtocol.jsonString([["wrb.fr", NSNull(), encoded]]))
         let parser = GeminiWebBatchexecuteParser()
-        let wire = ")]}'\n\(outer.utf8.count)\n\(outer)\n"
+        let wire = ")]}'\n\(outer.utf16.count)\n\(outer)\n"
         let split = wire.index(wire.startIndex, offsetBy: 17)
         let events = try parser.push(String(wire[..<split])) + parser.push(String(wire[split...])) + parser.finish()
         let acc = GeminiWebStreamAccumulator()
@@ -188,7 +188,7 @@ final class GeminiWebDirectTests: XCTestCase {
             ["er", NSNull(), NSNull(), NSNull(), 1050], ["e", 1, NSNull()]
         ]))
         let parser = GeminiWebBatchexecuteParser()
-        let events = try parser.push("\(outer.utf8.count)\n\(outer)\n") + parser.finish()
+        let events = try parser.push("\(outer.utf16.count)\n\(outer)\n") + parser.finish()
         XCTAssertEqual(parser.takeFrameTags(), ["er", "e"])
         guard case .error(let code, _, _) = events.first else { return XCTFail("Expected error frame") }
         XCTAssertEqual(code, 1050)
@@ -199,7 +199,7 @@ final class GeminiWebDirectTests: XCTestCase {
             ["wrb.fr", NSNull(), NSNull(), NSNull(), NSNull(), [502]]
         ]))
         let parser = GeminiWebBatchexecuteParser()
-        let events = try parser.push("\(outer.utf8.count)\n\(outer)\n") + parser.finish()
+        let events = try parser.push("\(outer.utf16.count)\n\(outer)\n") + parser.finish()
         guard case .error(let code, _, _) = events.first else { return XCTFail("Expected error frame") }
         XCTAssertEqual(code, 502)
         XCTAssertEqual(parser.takeFrameTags(), ["wrb.fr"])
@@ -210,7 +210,7 @@ final class GeminiWebDirectTests: XCTestCase {
             ["wrb.fr", NSNull(), "[]", NSNull(), NSNull(), [[502]]]
         ]))
         let parser = GeminiWebBatchexecuteParser()
-        let events = try parser.push("\(outer.utf8.count)\n\(outer)\n") + parser.finish()
+        let events = try parser.push("\(outer.utf16.count)\n\(outer)\n") + parser.finish()
         guard case .rpc(_, let payload, let code) = events.first else { return XCTFail("Expected rpc frame") }
         XCTAssertEqual(code, 502)
         XCTAssertNil(GeminiWebStreamAccumulator().push(payload))
