@@ -17,8 +17,8 @@ final class WebSiteProfileTests: XCTestCase {
     func testOnlyPlatformsWithNativeDirectAskForAConnectionMethod() {
         let asksForConnection = PlatformId.pickerOrder.filter(\.supportsNativeMobileDirect)
         let webOnly = PlatformId.pickerOrder.filter { !$0.supportsNativeMobileDirect }
-        XCTAssertEqual(asksForConnection, [.hark, .metaMuse, .geminiWeb, .dot, .cue])
-        XCTAssertEqual(webOnly, [.grok, .antigravity])
+        XCTAssertEqual(asksForConnection, [.hark, .metaMuse, .geminiWeb, .dot, .antigravity, .cue])
+        XCTAssertEqual(webOnly, [.grok])
     }
 
     func testHarkProfileBuildsValidNativeShellScriptWithPolishToggle() {
