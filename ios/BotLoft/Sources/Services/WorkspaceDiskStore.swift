@@ -479,7 +479,8 @@ extension WorkspaceDiskStore {
         defer { try? FileManager.default.removeItem(at: staging) }
         guard let result, result.bots == snapshot.bots,
               result.messages.mapValues(\.count) == snapshot.messages.mapValues(\.count),
-              result.rooms?.map { "\($0.id):\($0.messages.count)" } == snapshot.rooms?.map { "\($0.id):\($0.messages.count)" } else {
+              (result.rooms ?? []).map(\.id) == (snapshot.rooms ?? []).map(\.id),
+              (result.rooms ?? []).map { $0.messages.count } == (snapshot.rooms ?? []).map { $0.messages.count } else {
             throw EncryptedWorkspaceBackup.BackupError.writeFailed
         }
         let fm = FileManager.default
