@@ -1651,6 +1651,7 @@ public final class BotLoftStore {
             }
             guard (geminiWebDirectGeneration[bot.id] ?? 0) == gen else { return }
             if !mapped.isEmpty {
+                mapped = GeminiWebDirectProtocol.mergeHistory(server: mapped, local: snapshot.messages[bot.id] ?? [])
                 snapshot.messages[bot.id] = mapped
                 if let lastTs = mapped.last?.createdAt,
                    let idx = snapshot.bots.firstIndex(where: { $0.id == bot.id }) {

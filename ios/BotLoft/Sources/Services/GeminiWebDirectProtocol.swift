@@ -1045,6 +1045,24 @@ public enum GeminiWebDirectProtocol {
 
     /// Reconciles remote transcript messages with local optimistic/streaming messages,
     /// ensuring no replies are lost on pull-to-refresh or consecutive sends.
+    /// Merges a history read from Gemini with what is on screen. When the stream dropped before
+    /// Gemini saved the turn, its history ends before the latest user message; replacing the list
+    /// would erase that message and the partial reply, so they are kept after the server history.
+    /// When the server already has the latest user message, its copy wins.
+    public static func mergeHistory(server: [SyncedMessage], local: [SyncedMessage]) -> [SyncedMessage] {
+        // Only a turn that never reached the server (still sending, or failed) is worth keeping;
+        // anything else in the local list may belong to another conversation.
+        guard let lastLocalUser = local.lastIndex(where: { $0.role == "user" }),
+              ["failed", "sending"].contains(local[lastLocalUser].delivery ?? "") else { return server }
+        let localText = local[lastLocalUser].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let serverLastUserText = server.last(where: { $0.role == "user" })?
+            .text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if serverLastUserText == localText { return server }
+        let serverIds = Set(server.map(\.id))
+        let tail = local[lastLocalUser...].filter { !serverIds.contains($0.id) && !$0.text.isEmpty }
+        return server + tail
+    }
+
     public static func toSyncedMessages(
         transcript: GeminiWebConversationTranscript,
         botId: String,
