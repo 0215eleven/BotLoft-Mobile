@@ -411,3 +411,21 @@
 "Memory budget: %lld characters" = "记忆预算：%lld 字符";
 "Only the saved memory is injected; existing chat history is not replaced." = "只注入保存的记忆，不会替换原有聊天记录。";
 "Save" = "保存";
+
+/* Cue Direct Settings */
+"Cue.Direct.SettingsSection" = "Cue 原生直连（本机）";
+"Cue.Direct.CardTitle" = "Cue 原生直连对话";
+"Cue.Direct.SessionExpired" = "Cue 登录已过期，请重新登录。";
+"Cue.Direct.NotSignedIn" = "登录 Cue 后即可在本机原生直连对话。";
+"Cue.Direct.SignIn" = "登录 Cue";
+"Cue.Direct.Credits" = "积分 / 额度";
+"Cue.Direct.CreditsUnavailable" = "暂不可用";
+"Cue.Direct.RefreshCredits" = "刷新 Cue 积分";
+
+/* Cue recovery and diagnostics */
+"Cue.Pending.IgnoreTitle" = "忽略未确认的 Cue 回合？";
+"Cue.Pending.IgnoreAction" = "忽略并继续";
+"Cue.Pending.IgnoreWarning" = "Cue 可能仍在完成上一回合；下一条消息可能乱序。不会自动重发消息。";
+"Cue.Pending.Check" = "核对原回合";
+"Cue.Diagnostics.Copy" = "复制 Cue 事件日志";
+"Cue.Diagnostics.Copied" = "Cue 事件日志已复制";

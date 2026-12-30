@@ -20,16 +20,31 @@ extension BotLoftStore {
         cueDirectCredentials = credentials
         cueDirectAuthExpired = false
         cueDirectStatusError = nil
+        if var account = snapshot.accounts["acc_ios_cue_direct"] {
+            account.status = .online
+            snapshot.accounts[account.id] = account
+            scheduleCacheSave()
+        }
     }
 
     public func signOutCueDirect() {
         for task in cueDirectTasks.values { task.cancel() }
         cueDirectTasks.removeAll()
+        for task in cueReconcileTasks.values { task.cancel() }
+        cueReconcileTasks.removeAll()
         for key in cueDirectGeneration.keys { cueDirectGeneration[key, default: 0] &+= 1 }
         cueDirectCredentials = nil
         cueDirectAuthExpired = false
+        cueDirectStatusError = nil
         cueAgents = []
+        cueCreditsRefreshGeneration &+= 1
+        cueCreditsLoading = false
         cueCredits = nil
+        if var account = snapshot.accounts["acc_ios_cue_direct"] {
+            account.status = .offline
+            snapshot.accounts[account.id] = account
+            scheduleCacheSave()
+        }
         cuePendingByBotId.removeAll()
         persistCuePending()
         KeychainStore.clearCueDirectCredentials()
@@ -41,13 +56,26 @@ extension BotLoftStore {
             let agents = try await CueDirectClient.shared.agents(credentials: credentials)
             guard cueDirectCredentials?.token == credentials.token else { return }
             cueAgents = agents
-            cueCredits = await CueDirectClient.shared.credits(credentials: credentials)
+            await refreshCueCredits()
             guard cueDirectCredentials?.token == credentials.token else { return }
             ensureNativeCueBots()
         } catch {
             cueDirectStatusError = error.localizedDescription
             if case CueDirectError.unauthorized = error { cueDirectAuthExpired = true }
         }
+    }
+
+    public func refreshCueCredits() async {
+        guard let credentials = cueDirectCredentials, isCueDirectSignedIn else { return }
+        cueCreditsRefreshGeneration &+= 1
+        let generation = cueCreditsRefreshGeneration
+        cueCreditsLoading = true
+        let credits = await CueDirectClient.shared.credits(credentials: credentials)
+        guard cueCreditsRefreshGeneration == generation,
+              cueDirectCredentials?.token == credentials.token,
+              isCueDirectSignedIn else { return }
+        cueCredits = credits
+        cueCreditsLoading = false
     }
 
      func ensureNativeCueBots() {
@@ -85,8 +113,9 @@ extension BotLoftStore {
             let pending = cuePendingByBotId[bot.id]
             if let pending {
                 guard pending.checkpoint.sessionId == sessionId else { return }
-                guard CueDirectProtocol.reply(after: pending.checkpoint, in: remote) != nil else {
-                    cueDirectStatusError = "Cue has not confirmed this reply. Refresh later; do not resend the turn."
+                let outboundText = snapshot.messages[bot.id]?.first(where: { $0.id == pending.userMessageId })?.text
+                guard CueDirectProtocol.reply(after: pending.checkpoint, in: remote, outboundText: outboundText) != nil else {
+                    cueDirectStatusError = "Cue reply is not in history yet. You can check again or ignore and continue."
                     return
                 }
             }
@@ -102,15 +131,56 @@ extension BotLoftStore {
                 }).sorted { $0.createdAt < $1.createdAt }
             }
             cueDirectStatusError = nil
-            flushCacheToDisk()
-            if pending != nil {
+            if let pending {
+                markMessageDelivery(botId: bot.id, messageId: pending.userMessageId, delivery: "sent", error: nil)
                 cuePendingByBotId.removeValue(forKey: bot.id)
                 persistCuePending()
+                cueReconcileTasks.removeValue(forKey: bot.id)?.cancel()
             }
+            flushCacheToDisk()
         } catch {
             if case CueDirectError.unauthorized = error { cueDirectAuthExpired = true }
             cueDirectStatusError = error.localizedDescription
         }
+    }
+
+    func scheduleCueReconciliation(botId: String) {
+        guard cueReconcileTasks[botId] == nil,
+              let pending = cuePendingByBotId[botId], cueDirectCredentials != nil else { return }
+        let checkpoint = pending.checkpoint
+        cueReconcileTasks[botId] = Task { [weak self] in
+            for delay in [UInt64(1), 3, 6] {
+                do { try await Task.sleep(nanoseconds: delay * 1_000_000_000) }
+                catch { break }
+                guard let self, !Task.isCancelled,
+                      self.cuePendingByBotId[botId]?.checkpoint == checkpoint,
+                      let bot = self.snapshot.bots.first(where: { $0.id == botId }) else { break }
+                await self.refreshCueHistory(for: bot, force: true)
+            }
+            if let self, self.cuePendingByBotId[botId]?.checkpoint == checkpoint {
+                if !Task.isCancelled {
+                    self.cueDirectStatusError = "Cue did not confirm the original turn. Check again or ignore and continue."
+                }
+                self.cueReconcileTasks.removeValue(forKey: botId)
+            }
+        }
+    }
+
+    public func ignoreUnconfirmedCueTurn(for bot: SyncedBot) {
+        guard isCueDirectActive(for: bot),
+              let pending = cuePendingByBotId[bot.id],
+              pending.checkpoint.sessionId == bot.activeSessionId else { return }
+        cueDirectGeneration[bot.id, default: 0] &+= 1
+        cueDirectTasks.removeValue(forKey: bot.id)?.cancel()
+        typingByBotId[bot.id] = false
+        cueReconcileTasks.removeValue(forKey: bot.id)?.cancel()
+        cuePendingByBotId.removeValue(forKey: bot.id)
+        persistCuePending()
+        markMessageDelivery(botId: bot.id, messageId: pending.userMessageId, delivery: "sent", error: nil)
+        markMessageDelivery(botId: bot.id, messageId: pending.replyMessageId, delivery: "failed",
+                            error: "The original turn was not confirmed; this reply may be incomplete.")
+        cueDirectStatusError = nil
+        flushCacheToDisk()
     }
 
      func sendDirectCueMessage(to bot: SyncedBot, text: String,
@@ -125,9 +195,12 @@ extension BotLoftStore {
             markMessageDelivery(botId: bot.id, messageId: optimisticUserMsg.id, delivery: "failed", error: "Cue attachments are not yet supported.")
             return
         }
+        if cuePendingByBotId[bot.id] != nil {
+            await refreshCueHistory(for: bot, force: true)
+        }
         guard cuePendingByBotId[bot.id] == nil, cueDirectTasks[bot.id] == nil else {
             appendOrUpdateMessage(botId: bot.id, message: optimisticUserMsg)
-            markMessageDelivery(botId: bot.id, messageId: optimisticUserMsg.id, delivery: "failed", error: "Resolve the previous Cue turn before sending another.")
+            markMessageDelivery(botId: bot.id, messageId: optimisticUserMsg.id, delivery: "failed", error: "Check the original Cue turn or choose Ignore and Continue before sending.")
             return
         }
         let botId = bot.id
@@ -160,26 +233,36 @@ extension BotLoftStore {
                     botId: botId, accountId: bot.activeAccountId, role: "bot", text: result.text,
                     createdAt: Date().timeIntervalSince1970 * 1000))
                 self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id, delivery: "sent", error: nil)
-                self.cueDirectStatusError = nil
-                await self.refreshCueHistory(for: bot, force: true)
+                if result.confirmed {
+                    self.cuePendingByBotId.removeValue(forKey: botId)
+                    self.persistCuePending()
+                    self.cueDirectStatusError = nil
+                } else {
+                    self.cueDirectStatusError = "Cue reply shown; checking the original turn in the background."
+                    self.scheduleCueReconciliation(botId: botId)
+                }
             } catch CueDirectError.interrupted(_, let partial) {
                 guard self.cueDirectGeneration[botId] == generation else { return }
-                self.cueDirectStatusError = "Cue stream interrupted; refresh to check the original turn."
+                self.cueDirectStatusError = "Cue reply not confirmed yet; checking the original turn."
                 if !partial.isEmpty {
                     self.appendOrUpdateMessage(botId: botId, message: SyncedMessage(id: replyId,
                         botId: botId, accountId: bot.activeAccountId, role: "bot", text: partial,
                         createdAt: Date().timeIntervalSince1970 * 1000))
                 }
                 self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id,
-                                         delivery: "sent", error: self.cueDirectStatusError)
+                                         delivery: "sent", error: nil)
+                self.scheduleCueReconciliation(botId: botId)
             } catch is CancellationError {
-                return
+                if self.cueDirectGeneration[botId] == generation {
+                    self.scheduleCueReconciliation(botId: botId)
+                }
             } catch {
                 guard self.cueDirectGeneration[botId] == generation else { return }
                 self.cueDirectStatusError = error.localizedDescription
                 if case CueDirectError.unauthorized = error { self.cueDirectAuthExpired = true }
                 self.markMessageDelivery(botId: botId, messageId: optimisticUserMsg.id,
                     delivery: self.cuePendingByBotId[botId] == nil ? "failed" : "sent", error: error.localizedDescription)
+                if self.cuePendingByBotId[botId] != nil { self.scheduleCueReconciliation(botId: botId) }
             }
             guard self.cueDirectGeneration[botId] == generation else { return }
             self.typingByBotId[botId] = false

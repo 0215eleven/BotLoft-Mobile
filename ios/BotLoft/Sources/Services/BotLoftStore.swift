@@ -121,8 +121,11 @@ public final class BotLoftStore {
     public var cueDirectAuthExpired = false
     public var cueAgents: [CueAgent] = []
     public var cueCredits: String?
+    public var cueCreditsLoading = false
+    var cueCreditsRefreshGeneration: UInt64 = 0
      var cueDirectTasks: [String: Task<Void, Never>] = [:]
      var cueDirectGeneration: [String: UInt64] = [:]
+     var cueReconcileTasks: [String: Task<Void, Never>] = [:]
      struct CuePending: Codable {
         let checkpoint: CueTurnCheckpoint
         let userMessageId: String

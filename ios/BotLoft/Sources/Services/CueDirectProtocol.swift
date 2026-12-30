@@ -33,6 +33,13 @@ public struct CueRemoteMessage: Sendable, Equatable {
 public struct CueTurnCheckpoint: Codable, Sendable, Equatable {
     public let sessionId: String
     public let userMessageId: String
+    public let sentAtMs: Double?
+
+    public init(sessionId: String, userMessageId: String, sentAtMs: Double? = nil) {
+        self.sessionId = sessionId
+        self.userMessageId = userMessageId
+        self.sentAtMs = sentAtMs
+    }
 }
 
 public struct CueTurnResult: Sendable {
@@ -131,7 +138,11 @@ public enum CueDirectProtocol {
                 if !text.isEmpty {
                     let item = CueRemoteMessage(id: id, role: sender == "assistant" ? "bot" : "user", text: text,
                                                 timestamp: (object["timestamp"] as? NSNumber)?.doubleValue ?? 0)
-                    if (messages[id]?.text.count ?? -1) < text.count { messages[id] = item }
+                    if let previous = messages[id] {
+                        if text.count > previous.text.count || item.timestamp > previous.timestamp { messages[id] = item }
+                    } else {
+                        messages[id] = item
+                    }
                 }
             }
             for key in ["turns", "events", "event", "blocks", "items", "page", "result", "results"] {
@@ -142,8 +153,23 @@ public enum CueDirectProtocol {
         return messages.values.sorted { $0.timestamp == $1.timestamp ? $0.id < $1.id : $0.timestamp < $1.timestamp }
     }
 
-    public static func reply(after checkpoint: CueTurnCheckpoint, in history: [CueRemoteMessage]) -> String? {
-        guard let position = history.firstIndex(where: { $0.id == checkpoint.userMessageId && $0.role == "user" }) else { return nil }
+    public static func reply(after checkpoint: CueTurnCheckpoint, in history: [CueRemoteMessage],
+                             outboundText: String? = nil) -> String? {
+        let position: Int?
+        if let exact = history.firstIndex(where: { $0.id == checkpoint.userMessageId && $0.role == "user" }) {
+            position = exact
+        } else if let sentAt = checkpoint.sentAtMs, let outboundText {
+            // Cue's readback may replace the client-generated user id. Only match this turn if
+            // both the text and a fresh timestamp identify the same user message in this session.
+            position = history.indices.last(where: { index in
+                let item = history[index]
+                return item.role == "user" && item.text == outboundText &&
+                    item.timestamp >= sentAt - 2_000 && item.timestamp <= sentAt + 120_000
+            })
+        } else {
+            position = nil
+        }
+        guard let position else { return nil }
         for message in history.dropFirst(position + 1) {
             if message.role == "user" { return nil }
             if message.role == "bot" && !message.text.isEmpty { return message.text }
@@ -156,6 +182,7 @@ public enum CueDirectProtocol {
 public struct CueStreamAccumulator {
     public private(set) var acknowledged = false
     public private(set) var settled = false
+    public private(set) var failed = false
     public private(set) var text = ""
     private var streams: [String: String] = [:]
     private var order: [String] = []
@@ -167,6 +194,11 @@ public struct CueStreamAccumulator {
 
     public mutating func push(_ payload: [String: Any]) -> Bool {
         if let sid = payload["sessionId"] as? String, !sid.isEmpty, sid != sessionId { return false }
+        if payload["type"] as? String == "agent_error", acknowledged {
+            failed = true
+            settled = true
+            return false
+        }
         guard payload["type"] as? String == "event", let event = payload["event"] as? [String: Any] else { return false }
         if event["type"] as? String == "eventsNotifyEventsAfter" {
             var changed = false
@@ -188,8 +220,10 @@ public struct CueStreamAccumulator {
         if let timestamp = (event["timestamp"] as? NSNumber)?.doubleValue,
            let ack = acknowledgementTimestamp, timestamp < ack { return false }
         if kind == "statusUpdate" {
-            let state = event["agentStatus"] as? String ?? ""
-            if state == "stopped" || state == "error" { settled = true }
+            let state = (event["agentStatus"] ?? event["status"]) as? String ?? ""
+            if ["running", "thinking", "working", "pending"].contains(state) { settled = false }
+            if ["error", "failed"].contains(state) { failed = true; settled = true }
+            if ["stopped", "completed", "finished"].contains(state) { settled = true }
             return false
         }
         let sender = event["sender"] as? String ?? (kind == "chatDelta" ? "assistant" : "")
@@ -212,6 +246,47 @@ public struct CueStreamAccumulator {
             streams[target] = full
         } else { return false }
         text = order.compactMap { streams[$0] }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let messageStatus = event["messageStatus"] as? String ?? ""
+        settled = kind == "chat" && ["completed", "complete", "finished", "done"].contains(messageStatus)
         return true
+    }
+}
+
+/// Keeps only recognized event names and status values. Raw payloads, IDs and message text never enter this log.
+actor CueEventLog {
+    static let shared = CueEventLog()
+    private var entries: [String] = []
+    private let knownEvents: Set<String> = ["chat", "chatDelta", "statusUpdate", "eventsNotifyEventsAfter"]
+    private let knownStatuses: Set<String> = ["running", "thinking", "working", "pending", "waiting", "stopped", "error", "failed", "completed", "complete", "finished", "done"]
+    private let formatter = ISO8601DateFormatter()
+
+    func record(frame: String) {
+        guard let payload = CueDirectProtocol.socketEvent(frame) else { return }
+        let type = payload["type"] as? String ?? ""
+        if type == "agent_error" { append(name: "agent_error", status: "error"); return }
+        guard type == "event", let event = payload["event"] as? [String: Any] else { return }
+        append(event: event)
+        if event["type"] as? String == "eventsNotifyEventsAfter" {
+            for item in (event["events"] ?? event["items"]) as? [[String: Any]] ?? [] {
+                if let nested = (item["event"] ?? item) as? [String: Any] { append(event: nested) }
+            }
+        }
+    }
+
+    private func append(event: [String: Any]) {
+        let name = event["type"] as? String ?? ""
+        let status = (event["agentStatus"] ?? event["status"] ?? event["messageStatus"]) as? String ?? ""
+        append(name: name, status: status)
+    }
+
+    private func append(name: String, status: String) {
+        let safeName = knownEvents.contains(name) || name == "agent_error" ? name : "other"
+        let safeStatus = knownStatuses.contains(status) ? status : "none"
+        entries.append("\(formatter.string(from: Date())) \(safeName) / \(safeStatus)")
+        if entries.count > 120 { entries.removeFirst(entries.count - 120) }
+    }
+
+    func export() -> String {
+        (["Cue event names/status only · no tokens, cookies, IDs or message text"] + entries).joined(separator: "\n")
     }
 }

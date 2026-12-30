@@ -55,6 +55,7 @@ struct ChatView: View {
     @State private var showGeminiWebDirectLogin = false
     @State private var showDotDirectLogin = false
     @State private var showCueDirectLogin = false
+    @State private var showIgnoreCuePendingConfirm = false
     @State private var showMuseDirectLogin = false
     /// Global y of the header's bottom edge / composer's top edge, for the edge scrims.
     @State private var chromeHeaderBottomY: CGFloat = 0
@@ -153,6 +154,17 @@ struct ChatView: View {
         }
         .sheet(isPresented: $showCueDirectLogin) {
             CueDirectLoginSheet(store: store) { showCueDirectLogin = false }
+        }
+        .confirmationDialog(
+            String(localized: "Cue.Pending.IgnoreTitle", defaultValue: "Ignore the unconfirmed Cue turn?"),
+            isPresented: $showIgnoreCuePendingConfirm, titleVisibility: .visible
+        ) {
+            Button(String(localized: "Cue.Pending.IgnoreAction", defaultValue: "Ignore and Continue"), role: .destructive) {
+                if let bot { store.ignoreUnconfirmedCueTurn(for: bot) }
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "Cue.Pending.IgnoreWarning", defaultValue: "Cue may still finish the previous turn. The next message could arrive out of order. No message will be resent automatically."))
         }
         .sheet(isPresented: $showDotDirectLogin) {
             DotDirectLoginSheet(store: store) {
@@ -346,12 +358,29 @@ struct ChatView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 6)
-                } else if isDirectCue, let err = store.cueDirectStatusError, !err.isEmpty {
-                    directStatusErrorPill(err) { store.cueDirectStatusError = nil }
-                        .padding(.horizontal, 14).padding(.bottom, 6)
-                } else if isDirectCue, let credits = store.cueCredits {
-                    Text(credits).font(.caption).foregroundStyle(.secondary)
-                        .padding(.horizontal, 14).padding(.bottom, 6)
+                } else if isDirectCue {
+                    if let err = store.cueDirectStatusError, !err.isEmpty {
+                        directStatusErrorPill(err) { store.cueDirectStatusError = nil }
+                            .padding(.horizontal, 14).padding(.bottom, 6)
+                    }
+                    if store.cuePendingByBotId[bot.id] != nil {
+                        HStack(spacing: 8) {
+                            Button(String(localized: "Cue.Pending.Check", defaultValue: "Check original")) {
+                                Task { await store.refreshCueHistory(for: bot, force: true) }
+                            }
+                            .buttonStyle(.bordered)
+                            Button(String(localized: "Cue.Pending.IgnoreAction", defaultValue: "Ignore and Continue")) {
+                                showIgnoreCuePendingConfirm = true
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        .font(ArkFont.medium(11))
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 6)
+                    } else if let credits = store.cueCredits {
+                        Text(credits).font(.caption).foregroundStyle(.secondary)
+                            .padding(.horizontal, 14).padding(.bottom, 6)
+                    }
                 }
 
                 if isDirectMuse && !store.isMuseDirectSignedIn {
@@ -1237,6 +1266,15 @@ struct ChatView: View {
                 return String(localized: "Hark.Direct.Badge", defaultValue: "Direct")
             }
             if store.dotDirectAuthExpired {
+                return String(localized: "Hark.Direct.ExpiredBadge", defaultValue: "Direct · Expired")
+            }
+            return String(localized: "Hark.Direct.SignInBadge", defaultValue: "Direct · Sign In")
+        }
+        if store.isCueDirectActive(for: bot) {
+            if store.isCueDirectSignedIn {
+                return String(localized: "Hark.Direct.Badge", defaultValue: "Direct")
+            }
+            if store.cueDirectAuthExpired {
                 return String(localized: "Hark.Direct.ExpiredBadge", defaultValue: "Direct · Expired")
             }
             return String(localized: "Hark.Direct.SignInBadge", defaultValue: "Direct · Sign In")

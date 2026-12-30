@@ -100,6 +100,7 @@ extension BotLoftStore {
         }
         isWorkspaceLoaded = true
         if cueDirectCredentials != nil && !cueAgents.isEmpty { ensureNativeCueBots() }
+        for botId in cuePendingByBotId.keys { scheduleCueReconciliation(botId: botId) }
         cleanUpRetiredGeminiOAuth()
     }
 
